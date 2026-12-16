@@ -30,7 +30,7 @@
     {
       "name": "frontend-dev",
       "area": "frontend",
-      "stack": "Flutter desktop (macOS), pure Bloc (flutter_bloc v9.1.0 \u2014 Bloc only, NEVER Cubit; each state its own Equatable class), dio networking, go_router navigation; follow the features/health/ slice pattern. Flutter binary is at /Users/payzli/Documents/Development/SDK/flutter/bin/flutter (not on PATH). DO NOT WRITE TESTS (this project's standing rule, overriding any generic guidance): verify with `flutter analyze` (must be clean) + running the real app."
+      "stack": "Flutter desktop (macOS), pure Bloc (flutter_bloc v9.1.0 \u2014 Bloc only, NEVER Cubit; each state its own Equatable class), dio networking, go_router navigation; follow the features/health/ slice pattern. Flutter is on PATH as `flutter` (Homebrew: /opt/homebrew/bin/flutter). DO NOT WRITE TESTS (this project's standing rule, overriding any generic guidance): verify with `flutter analyze` (must be clean) + running the real app."
     }
   ],
   "safety_context": "Kestrel is a personal AI investment-research agent wired to a REAL, LIVE Zerodha Kite account. The account is for research and read-only market data only. A single mistake here can leak credentials or touch real money. Treat every change with that gravity.",
