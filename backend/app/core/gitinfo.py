@@ -34,10 +34,11 @@ def worktrees(repo: Path) -> list[dict]:
 
 
 def last_worked(repo: Path) -> str | None:
-    """ISO date of the newest real commit on any local branch. Board bookkeeping and
-    merges don't count as work."""
-    return _run(["git", "log", "--branches", "-1", "--no-merges", "--invert-grep",
-                 r"--grep=^\[board\]", "--format=%cI"], repo).strip() or None
+    """ISO date of the newest real commit on any local branch. Merges, and commits that
+    only touch the board, agent rules or idea index, don't count as work."""
+    upkeep = ("tasks", "features.json", "CLAUDE.md", "AGENTS.md", ".helm-kit.json")
+    return _run(["git", "log", "--branches", "-1", "--no-merges", "--format=%cI", "--", ".",
+                 *(f":(exclude){p}" for p in upkeep)], repo).strip() or None
 
 
 def activity(repo: Path, limit: int = 50) -> list[dict]:
