@@ -320,7 +320,7 @@ def cmd_features(args: argparse.Namespace) -> None:
         for e in entries:
             if args.status and e["status"] != args.status:
                 continue
-            text = " ".join([p["id"], e["id"], e["name"], e.get("problem", ""),
+            text = " ".join([p["id"], e["id"], e["name"], e.get("group", ""), e.get("problem", ""),
                              e.get("how_to_use", ""), e.get("gap", "")]).lower()
             score = sum(w in text for w in words)
             if score or not words:
@@ -356,8 +356,8 @@ def feature_problems(repo: Path) -> list[str]:
     problems, seen = [], set()
     for i, e in enumerate(entries):
         if not isinstance(e, dict) or not all(
-                isinstance(e.get(k), str) and e[k] for k in ("id", "name", "problem")):
-            problems.append(f"entry {i}: id, name and problem are required"); continue
+                isinstance(e.get(k), str) and e[k] for k in ("id", "group", "name", "problem")):
+            problems.append(f"entry {i}: id, group, name and problem are required"); continue
         eid = e["id"]
         if eid in seen:
             problems.append(f"{eid}: duplicate id")
