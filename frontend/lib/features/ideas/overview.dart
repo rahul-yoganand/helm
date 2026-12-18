@@ -40,7 +40,7 @@ class Overview extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 32),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 360,
-        mainAxisExtent: 132,
+        mainAxisExtent: 226,
         mainAxisSpacing: 16,
         crossAxisSpacing: 16,
       ),
@@ -68,9 +68,13 @@ class _ProjectCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final muted = theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
-    int count(String group) => ideas.where((i) => i.isIn(group)).length;
-    final unfinished = count('unfinished');
-    final planned = count('planned');
+    final unfinished = ideas.where((i) => i.isIn('unfinished')).length;
+    // What you can use today, in words. Areas that are only planned wait on the project page.
+    // Non-breaking spaces: a line ends between areas, never inside a name or before a dot.
+    final areas = {
+      for (final i in ideas)
+        if (i.canBeTested) i.group.replaceAll(' ', '\u00a0')
+    };
 
     return Card(
       margin: EdgeInsets.zero,
@@ -99,25 +103,19 @@ class _ProjectCard extends StatelessWidget {
                   style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis),
-              const Spacer(),
-              // Zeros are left out: only what exists is worth reading.
-              Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: '${count('built')} ready'),
-                  if (unfinished > 0)
-                    TextSpan(
-                        text: '     $unfinished unfinished',
-                        style: TextStyle(
-                            color: AppTheme.attention(scheme), fontWeight: FontWeight.w600)),
-                  if (planned > 0)
-                    TextSpan(
-                        text: '     $planned planned',
-                        style: TextStyle(color: scheme.onSurfaceVariant)),
-                ]),
-                style: theme.textTheme.bodyMedium,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              const SizedBox(height: 12),
+              Expanded(
+                child: Text(areas.join('\u00a0\u00a0·  '),
+                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+                    maxLines: 5,
+                    overflow: TextOverflow.ellipsis),
               ),
+              if (unfinished > 0) ...[
+                const SizedBox(height: 8),
+                Text('$unfinished unfinished',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: AppTheme.attention(scheme), fontWeight: FontWeight.w600)),
+              ],
             ],
           ),
         ),

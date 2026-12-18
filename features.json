@@ -16,6 +16,7 @@
   "features": [
     {
       "id": "workflow-kit",
+      "group": "Task boards",
       "name": "Task board and agent kit",
       "problem": "Run Claude agents on a repo in an organised way",
       "status": "built",
@@ -32,6 +33,7 @@
     },
     {
       "id": "dashboard",
+      "group": "Task boards",
       "name": "Project dashboard",
       "problem": "See every project's tasks in one place",
       "status": "built",
@@ -49,6 +51,7 @@
     },
     {
       "id": "review-gate",
+      "group": "Reviews and merging",
       "name": "Automatic review gate",
       "problem": "Catch bad agent work before I approve",
       "status": "built",
@@ -64,6 +67,7 @@
     },
     {
       "id": "auto-merge",
+      "group": "Reviews and merging",
       "name": "Low-risk auto-merge",
       "problem": "Approving trivial work wastes time",
       "status": "built",
@@ -79,6 +83,7 @@
     },
     {
       "id": "activity",
+      "group": "Task boards",
       "name": "Agent and activity feed",
       "problem": "See what the agents are doing now",
       "status": "built",
@@ -95,6 +100,7 @@
     },
     {
       "id": "idea-index",
+      "group": "Project overview",
       "name": "Idea index across all projects",
       "problem": "I forget what I built, where it is and how to use it",
       "status": "built",
@@ -103,7 +109,7 @@
         "cli",
         "api"
       ],
-      "how_to_use": "start-helm.sh opens the overview: click a project or search; or helm features <words>",
+      "how_to_use": "start-helm.sh: each card says what a project does, click it for everything it can do, or search; or helm features <words>",
       "where": [
         "frontend/lib/features/ideas/ideas_screen.dart",
         "backend/app/core/features.py",
@@ -115,6 +121,7 @@
     },
     {
       "id": "idea-rule",
+      "group": "Project overview",
       "name": "Rule: agents check and update the idea index",
       "problem": "New ideas get built twice or don't link up with existing features",
       "status": "built",

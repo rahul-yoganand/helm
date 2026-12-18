@@ -6,6 +6,7 @@ class Idea extends Equatable {
     required this.project,
     required this.id,
     required this.name,
+    this.group = 'Other',
     required this.status,
     this.problem = '',
     this.howToUse = '',
@@ -19,6 +20,9 @@ class Idea extends Equatable {
   final String project;
   final String id;
   final String name;
+
+  /// The area of the project it belongs to, e.g. "Music and sound".
+  final String group;
   final String status;
   final String problem;
   final String howToUse;
@@ -37,6 +41,7 @@ class Idea extends Equatable {
       project: json['project'] as String,
       id: json['id'] as String,
       name: json['name'] as String,
+      group: (json['group'] as String?) ?? 'Other',
       status: json['status'] as String,
       problem: (json['problem'] as String?) ?? '',
       howToUse: (json['how_to_use'] as String?) ?? '',
@@ -52,6 +57,7 @@ class Idea extends Equatable {
         project: project,
         id: id,
         name: name,
+        group: group,
         status: status,
         problem: problem,
         howToUse: howToUse,
@@ -65,16 +71,16 @@ class Idea extends Equatable {
   /// Nothing to try yet when an idea is planned or sits on a branch.
   bool get canBeTested => status == 'built' || status == 'partial';
 
-  /// Groups as the screen shows them: 'built', 'unfinished' (partial or unmerged), 'planned'.
-  bool isIn(String group) =>
-      group == 'unfinished' ? status == 'partial' || status == 'unmerged' : status == group;
+  /// Stages as the screen shows them: 'built', 'unfinished' (partial or unmerged), 'planned'.
+  bool isIn(String stage) =>
+      stage == 'unfinished' ? status == 'partial' || status == 'unmerged' : status == stage;
 
   String get _searchText =>
-      [project, id, name, problem, howToUse, gap, ...where, ...tasks].join(' ').toLowerCase();
+      [project, id, group, name, problem, howToUse, gap, ...where, ...tasks].join(' ').toLowerCase();
 
   @override
   List<Object?> get props =>
-      [project, id, name, status, problem, howToUse, gap, surfaces, where, tasks, testedOn];
+      [project, id, group, name, status, problem, howToUse, gap, surfaces, where, tasks, testedOn];
 }
 
 /// One project on the overview.
@@ -122,23 +128,27 @@ class IdeasInfo extends Equatable {
 }
 
 class IdeasFilter extends Equatable {
-  const IdeasFilter({this.query = '', this.project, this.group, this.untestedOnly = false});
+  const IdeasFilter({this.query = '', this.project, this.stage, this.untestedOnly = false});
 
   final String query;
   final String? project; // null = all
-  final String? group; // see Idea.isIn; null = all
+  final String? stage; // see Idea.isIn; null = all
   final bool untestedOnly;
 
   /// Nothing searched or picked: the home page shows the project overview.
   bool get isEmpty =>
-      query.trim().isEmpty && project == null && group == null && !untestedOnly;
+      query.trim().isEmpty && project == null && stage == null && !untestedOnly;
 
   IdeasFilter withQuery(String v) => IdeasFilter(
-      query: v, project: project, group: group, untestedOnly: untestedOnly);
-  IdeasFilter withGroup(String? v) =>
-      IdeasFilter(query: query, project: project, group: v, untestedOnly: untestedOnly);
+      query: v, project: project, stage: stage, untestedOnly: untestedOnly);
+  IdeasFilter withStage(String? v) =>
+      IdeasFilter(query: query, project: project, stage: v, untestedOnly: untestedOnly);
   IdeasFilter withUntestedOnly(bool v) =>
-      IdeasFilter(query: query, project: project, group: group, untestedOnly: v);
+      IdeasFilter(query: query, project: project, stage: stage, untestedOnly: v);
+
+  /// A project opened and nothing narrowed down: show all it can do, by area.
+  bool get isWholeProject =>
+      project != null && query.trim().isEmpty && stage == null && !untestedOnly;
 
   /// Every word must appear somewhere in the entry, in any order.
   List<Idea> apply(List<Idea> ideas) {
@@ -146,7 +156,7 @@ class IdeasFilter extends Equatable {
     return [
       for (final i in ideas)
         if ((project == null || i.project == project) &&
-            (group == null || i.isIn(group!)) &&
+            (stage == null || i.isIn(stage!)) &&
             (!untestedOnly || (i.canBeTested && i.testedOn == null)) &&
             words.every(i._searchText.contains))
           i,
@@ -154,5 +164,5 @@ class IdeasFilter extends Equatable {
   }
 
   @override
-  List<Object?> get props => [query, project, group, untestedOnly];
+  List<Object?> get props => [query, project, stage, untestedOnly];
 }

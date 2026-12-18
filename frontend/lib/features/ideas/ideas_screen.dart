@@ -1,27 +1,20 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api_client.dart';
-import '../../core/theme.dart';
+import 'idea_row.dart';
 import 'ideas_bloc.dart';
 import 'ideas_event.dart';
 import 'ideas_model.dart';
 import 'ideas_repository.dart';
 import 'ideas_state.dart';
 import 'overview.dart';
+import 'project_overview.dart';
 
-const _groups = {'built': 'Ready', 'unfinished': 'Unfinished', 'planned': 'Planned'};
-
-const _statusLabels = {
-  'built': 'Ready',
-  'partial': 'Partly done',
-  'unmerged': 'Not merged',
-  'planned': 'Planned',
-};
+const _stages = {'built': 'Ready', 'unfinished': 'Unfinished', 'planned': 'Planned'};
 
 /// Helm's home: an overview of the projects. Picking one, or searching, lists its ideas:
 /// "did I already solve this, where is it, and how do I use it?"
@@ -191,7 +184,9 @@ class _IdeasView extends StatelessWidget {
               child: _Filters(filter: state.filter),
             ),
             Expanded(
-              child: visible.isEmpty
+              child: state.filter.isWholeProject && visible.isNotEmpty
+                  ? ProjectOverview(ideas: visible, gutter: gutter)
+                  : visible.isEmpty
                   ? const Center(
                       child: Text(
                         'Nothing matches. Try other words, or clear the filters.',
@@ -202,7 +197,7 @@ class _IdeasView extends StatelessWidget {
                       padding: sides.copyWith(bottom: 32),
                       itemCount: visible.length,
                       separatorBuilder: (_, __) => const Divider(),
-                      itemBuilder: (context, i) => _IdeaRow(
+                      itemBuilder: (context, i) => IdeaRow(
                         key: PageStorageKey('${visible[i].project}/${visible[i].id}'),
                         idea: visible[i],
                         showProject: project == null,
@@ -299,107 +294,12 @@ class _Filters extends StatelessWidget {
       spacing: 8,
       runSpacing: 8,
       children: [
-        for (final g in _groups.entries)
+        for (final g in _stages.entries)
           chip(g.value,
-              selected: filter.group == g.key,
-              to: (on) => filter.withGroup(on ? g.key : null)),
+              selected: filter.stage == g.key,
+              to: (on) => filter.withStage(on ? g.key : null)),
         chip('Not tested', selected: filter.untestedOnly, to: filter.withUntestedOnly),
       ],
-    );
-  }
-}
-
-class _IdeaRow extends StatelessWidget {
-  const _IdeaRow({super.key, required this.idea, required this.showProject});
-
-  final Idea idea;
-  final bool showProject;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final muted = TextStyle(color: scheme.onSurfaceVariant);
-    final unfinished = idea.isIn('unfinished');
-    return ExpansionTile(
-      key: PageStorageKey('tile:${idea.project}/${idea.id}'),
-      shape: const Border(),
-      tilePadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      expandedCrossAxisAlignment: CrossAxisAlignment.start,
-      childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 20),
-      title: Text(idea.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text(idea.problem, style: muted),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (idea.testedOn != null)
-            Tooltip(
-              message: 'You tested this on ${idea.testedOn}',
-              child: Icon(Icons.check, size: 18, color: scheme.onSurfaceVariant),
-            ),
-          if (showProject) ...[
-            const SizedBox(width: 12),
-            Text(idea.project, style: muted),
-          ],
-          const SizedBox(width: 12),
-          Text(
-            _statusLabels[idea.status] ?? idea.status,
-            style: unfinished
-                ? TextStyle(color: AppTheme.attention(scheme), fontWeight: FontWeight.w600)
-                : muted,
-          ),
-        ],
-      ),
-      children: [
-        if (idea.gap.isNotEmpty) _Field('Note', idea.gap),
-        if (idea.howToUse.isNotEmpty) _Field('How to use', idea.howToUse, copyable: true),
-        if (idea.surfaces.isNotEmpty) _Field('Available in', idea.surfaces.join(', ')),
-        if (idea.where.isNotEmpty) _Field('Code', idea.where.join('\n')),
-        if (idea.tasks.isNotEmpty) _Field('Tasks', idea.tasks.join(', ')),
-        if (idea.canBeTested)
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            value: idea.testedOn != null,
-            title: Text(idea.testedOn == null
-                ? 'I tested this and it works'
-                : 'Tested on ${idea.testedOn}'),
-            onChanged: (v) =>
-                context.read<IdeasBloc>().add(IdeaTestedToggled(idea, tested: v ?? false)),
-          ),
-      ],
-    );
-  }
-}
-
-class _Field extends StatelessWidget {
-  const _Field(this.label, this.value, {this.copyable = false});
-
-  final String label;
-  final String value;
-  final bool copyable;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 110,
-            child: Text(label, style: Theme.of(context).textTheme.labelLarge),
-          ),
-          // Not SelectableText: its inner scrollable reads the tile's PageStorage slot
-          // (a bool) as a scroll offset and throws.
-          Expanded(child: SelectionArea(child: Text(value))),
-          if (copyable)
-            IconButton(
-              tooltip: 'Copy',
-              icon: const Icon(Icons.copy, size: 18),
-              onPressed: () => Clipboard.setData(ClipboardData(text: value)),
-            ),
-        ],
-      ),
     );
   }
 }

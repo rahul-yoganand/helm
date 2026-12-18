@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 /// Thin wrapper around [Dio] that centralises the backend base URL and
 /// common client configuration.
@@ -19,10 +20,14 @@ class ApiClient {
               ),
             );
 
-  static const String defaultBaseUrl = String.fromEnvironment(
-    'HELM_API_BASE_URL',
-    defaultValue: 'http://127.0.0.1:8642',
-  );
+  static const String _configuredBaseUrl = String.fromEnvironment('HELM_API_BASE_URL');
+
+  /// The browser build is served by the backend itself, on whatever port that runs.
+  static String get defaultBaseUrl => _configuredBaseUrl.isNotEmpty
+      ? _configuredBaseUrl
+      : kIsWeb && kReleaseMode
+          ? Uri.base.origin
+          : 'http://127.0.0.1:8642';
 
   final Dio _dio;
 

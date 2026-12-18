@@ -16,6 +16,9 @@ is built, where it lives and how to use it. Helm shows all projects' files in on
     no screen in a project that has an app is `partial`.
   - `unmerged`: exists only on a branch that is staying unmerged.
   - `planned`: idea, research or contract only.
+- **`group` is the area it belongs to,** as the owner would say it ("Music and sound"). Reuse a
+  group already in the file; add one only when none fits, and keep a project to about eight.
+  Helm's overview describes the project with these names.
 - **`how_to_use` is the exact command or click path.** Keep every field to a line or two, with
   repo-relative paths and no personal details.
 - **Before you finish,** run `helm check-features .`, then give the owner a way to try the

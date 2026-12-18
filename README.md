@@ -24,7 +24,8 @@ and backlog tasks; reviewer = read-only no-mistakes gate enforced by a PostToolU
 ## Ideas: what is built, across every project
 
 Each repo keeps a `features.json`: the problem each feature solves, its status, where it
-lives and how to use it. The dashboard opens on **Ideas**, one searchable list of them all.
+lives, how to use it, and the `group` (area) it belongs to. The dashboard opens on an overview:
+each project described by its groups, one click from everything it can do.
 
 ```bash
 helm register <repo>          # track a repo (no board needed) and add the agent rule
