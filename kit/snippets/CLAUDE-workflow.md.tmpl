@@ -54,16 +54,32 @@
   to the reviewer, the firstmate instructions, or the approve scripts ALWAYS go to the captain.
   Every auto-merge is recorded in `tasks/auto-merge.log`.
 
+**Releases (only while `releases.json` names an open one)**
+- Features collect on the release branch (e.g. `v1.2.0`), the captain tests that version, and
+  only then is it merged to main. The scripts handle the branches: `claim.sh` starts from the
+  release, `submit.sh` opens the PR into it, `approve.sh` sets `in-release`. `done` means it
+  reached main. The main checkout stays on main, where the board lives.
+- A new feature joins the open release when its work starts. If a script says ON HOLD, the
+  captain put it in Later or another version: leave it, and never edit `releases.json` yourself.
+- Only for a fix the captain calls urgent: `claim.sh <id> <agent> --urgent` starts from main.
+  On approval it is copied into the open release too.
+- Never tick a release test, and never run `helm release publish`, not even when asked to
+  "finish the release": give the captain the command. The test list is made from
+  `features.json`, so `how_to_use` must be exact enough for the captain to follow.
+
 **Board rules (everyone)**
 - The hierarchy is strict: a PHASE contains FEATURES (folders), a FEATURE contains TASKS.
   A task is one file `tasks/phase-N/<feature-slug>/T-XXX.md`; its `status:` frontmatter is
-  the source of truth (`backlog → in-progress → in-review → changes-requested → done`).
+  the source of truth (`backlog → in-progress → in-review → changes-requested → done`, with `in-release` before
+  `done` while a release is open).
 - EVERY task lives inside a feature folder — grouping is the FOLDER, not a field: all tasks
   of a user-facing feature share one `tasks/phase-N/<slug>/` folder — one shared worktree,
   max 3 crew working it, ONE final PR for the complete feature — never a PR per task. The
   reviewer gate and captain approval apply to the feature PR exactly as before. One-off
   chores, contracts, and epics get their own small (even single-task) feature folder — no
   new task file ever sits directly in `tasks/phase-N/`.
+- New task ids come from `tasks/next-id.sh`, which checks every branch: counting the files you
+  can see gives ids that another branch already used.
 - A phase holds at most 5 features. Add a new `tasks/phase-(N+1)/` only once the current
   phase already has 5 feature folders.
 - Never work unclaimed; never commit to main; never self-approve. Merging is the captain's —

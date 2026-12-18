@@ -5,9 +5,11 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from . import releases
+
 # Statuses a task file may carry; `blocked` is computed, never stored —
 # exactly like tasks/_lib.sh's deps_done().
-STATUSES = ["backlog", "in-progress", "in-review", "changes-requested", "done"]
+STATUSES = ["backlog", "in-progress", "in-review", "changes-requested", "in-release", "done"]
 
 _FM_RE = re.compile(r"^---\n(.*?)\n---\n?", re.DOTALL)
 
@@ -51,6 +53,17 @@ def phase_and_feature(f: Path) -> tuple[str, str]:
     return parent.parent.name, parent.name
 
 
+def _delivered(repo: Path, tasks: list[dict]) -> set[str]:
+    """Tasks new work can build on: done, or already in the open release it would join."""
+    try:
+        doc = releases.load(repo)
+    except releases.ReleaseError:
+        doc = None
+    current = doc["current"] if doc else None
+    return {t["id"] for t in tasks if t.get("status") == "done"
+            or (t.get("status") == "in-release" and t.get("release") == current)}
+
+
 def scan(repo: Path) -> list[dict]:
     """All tasks with computed `blocked` (backlog task with any dep not done)."""
     tasks = []
@@ -59,7 +72,7 @@ def scan(repo: Path) -> list[dict]:
         fields["id"] = fields.get("id") or f.stem
         fields["phase_dir"], fields["feature"] = phase_and_feature(f)
         tasks.append(fields)
-    done = {t["id"] for t in tasks if t.get("status") == "done"}
+    done = _delivered(repo, tasks)
     known = {t["id"] for t in tasks}
     for t in tasks:
         deps = t.get("depends_on") or []
@@ -79,7 +92,7 @@ def detail(repo: Path, task_id: str) -> dict:
             log = ""
             if "## Agent log" in body:
                 log = body.split("## Agent log", 1)[1].lstrip("\n")
-            done = {t["id"] for t in scan(repo) if t.get("status") == "done"}
+            done = _delivered(repo, scan(repo))
             deps = fields.get("depends_on") or []
             fields["blocked"] = fields.get("status") == "backlog" and any(d not in done for d in deps)
             return {**fields, "body": body, "agent_log": log, "path": str(f.relative_to(repo))}

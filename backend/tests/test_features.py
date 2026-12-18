@@ -42,7 +42,7 @@ class FeaturesTest(unittest.TestCase):
         self.project("badstatus", json.dumps({"features": [{**ENTRY, "status": "done"}]}))
         out = routes.get_features()
         self.assertEqual([(f["project"], f["id"]) for f in out["features"]], [("good", "a")])
-        self.assertEqual(out["projects"], [{"id": "good", "summary": "S", "last_worked": None}])
+        self.assertEqual(out["projects"], [{"id": "good", "summary": "S", "last_worked": None, "release": None}])
         self.assertEqual([e["project"] for e in out["errors"]], ["missing", "broken", "badstatus"])
 
     def test_tick_is_stored_outside_the_repo_and_can_be_cleared(self):

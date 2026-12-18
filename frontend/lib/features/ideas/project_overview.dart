@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../releases/release_cards.dart';
+import '../releases/release_cubit.dart';
 import 'idea_row.dart';
 import 'ideas_model.dart';
 
@@ -15,6 +18,8 @@ class ProjectOverview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final release = context.watch<ReleaseCubit>().state;
+    final info = release.info;
     final areas = <String, List<Idea>>{};
     for (final i in ideas) {
       if (!i.isIn('planned')) (areas[i.group] ??= []).add(i);
@@ -29,13 +34,19 @@ class ProjectOverview extends StatelessWidget {
       final columns = wide ? _split(sections) : [sections];
       return SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 32),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
           children: [
-            for (final (n, column) in columns.indexed) ...[
-              if (n > 0) const SizedBox(width: 16),
-              Expanded(child: Column(children: column)),
-            ],
+            if (info?.current != null) OpenReleaseCard(project: release.project!, info: info!),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (n, column) in columns.indexed) ...[
+                  if (n > 0) const SizedBox(width: 16),
+                  Expanded(child: Column(children: column)),
+                ],
+              ],
+            ),
+            if (info != null && info.released.isNotEmpty) VersionsCard(versions: info.released),
           ],
         ),
       );

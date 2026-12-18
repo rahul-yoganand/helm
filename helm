@@ -8,6 +8,10 @@ Commands:
   helm list                                           show registered projects
   helm features [words...] [--project P] [--status S] search what is built, in every project
   helm check-features <repo>                          validate a repo's features.json
+  helm release status <repo>                          the open release and what is left to do
+  helm release open <repo> v1.2.0                     start collecting features for a version
+  helm release add <repo> T-001 ...                   mark tasks whose code is already in it
+  helm release publish <repo>                         OWNER ONLY: merge to main, tag, open the next
 
 Stdlib-only on purpose: the kit is JSON presets + {{placeholder}} substitution +
 a JSON merge into .claude/settings.json — none of which needs a dependency, and
@@ -18,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from datetime import date, datetime, timezone
@@ -25,6 +30,9 @@ from pathlib import Path
 
 HELM_ROOT = Path(__file__).resolve().parent
 KIT = HELM_ROOT / "kit"
+sys.path.insert(0, str(HELM_ROOT / "backend"))
+from app.core import releases  # noqa: E402  (stdlib-only, shared with the dashboard)
+
 REGISTRY = Path.home() / ".helm" / "projects.json"
 KIT_VERSION = json.loads((KIT / "kit.json").read_text())["version"]
 MANIFEST_NAME = ".helm-kit.json"
@@ -45,7 +53,7 @@ DEFAULT_MAX_PARALLEL = 3
 # so they work in any repo without templating.
 VERBATIM_SCRIPTS = [
     "_lib.sh", "claim.sh", "submit.sh", "approve.sh", "auto-approve.sh",
-    "reject.sh", "unclaim.sh", "next.sh", "board.sh",
+    "reject.sh", "unclaim.sh", "next.sh", "board.sh", "sync-release.sh", "next-id.sh",
 ]
 
 
@@ -386,6 +394,80 @@ def cmd_check_features(args: argparse.Namespace) -> None:
     print("features.json is valid")
 
 
+def release_repo(arg: str) -> tuple[Path, str]:
+    """A path or a registered project name -> (repo, project id)."""
+    reg = json.loads(REGISTRY.read_text())["projects"] if REGISTRY.exists() else []
+    repo = next((Path(p["path"]) for p in reg if p["id"] == arg.lower()), None)
+    if repo is None or (Path(arg) / ".git").exists():
+        repo = resolve_repo(arg)
+    if (repo / ".git").is_file():
+        die(f"{repo} is a worktree: name the project's main folder")
+    return repo, next((p["id"] for p in reg if Path(p["path"]).resolve() == repo.resolve()),
+                      repo.name.lower())
+
+
+def cmd_release(args: argparse.Namespace) -> None:
+    repo, pid = release_repo(args.repo)
+    ticks = Path(os.environ.get("HELM_RELEASE_TESTS_PATH") or REGISTRY.parent / "release-tests.json")
+    try:
+        {"status": release_status, "open": release_open, "add": release_add,
+         "publish": release_publish}[args.action](repo, pid, ticks, args)
+    except releases.ReleaseError as exc:
+        die(str(exc))
+
+
+def release_status(repo: Path, pid: str, ticks: Path, _args: argparse.Namespace) -> None:
+    info = releases.overview(repo, pid, ticks)
+    if not info or not info["current"]:
+        print(f"{pid}: no release is open"); return
+    print(f"{pid}: {info['current']} is open" + (f", test it in {info['folder']}" if info["folder"] else ""))
+    if info["error"]:
+        die(info["error"])
+    for i in info["checklist"]:
+        mark = "removed" if i["change"] == "removed" else "tested " if i["tested_on"] else "to test"
+        print(f"  [{mark}] {i['name']}" + ("  (code changed since you tested it)" if i["code_changed"] else ""))
+    if not info["checklist"]:
+        print("  nothing to test yet")
+    for b in info["building"]:
+        print(f"  [{b['status']}] {b['title']}  ({b['id']})")
+    for b in info["blockers"]:
+        print(f"  ! {b}")
+
+
+def release_open(repo: Path, pid: str, _ticks: Path, args: argparse.Namespace) -> None:
+    if len(args.rest) != 1:
+        die("which version? helm release open <repo> v1.2.0")
+    out = releases.open_release(repo, args.rest[0])
+    print(f"{pid}: {args.rest[0]} is open" + (" (using the branch that was already there)" if out["adopted"] else ""))
+    print(f"  test it in {out['worktree']}" if out["worktree"] else "  no test folder: .worktrees/release is in use")
+
+
+def release_add(repo: Path, _pid: str, _ticks: Path, args: argparse.Namespace) -> None:
+    if not args.rest:
+        die("which tasks? helm release add <repo> T-001 T-002")
+    print(f"added: {', '.join(releases.add_tasks(repo, args.rest))}")
+
+
+def release_publish(repo: Path, pid: str, ticks: Path, args: argparse.Namespace) -> None:
+    # Agents run commands without a terminal. This stops an accident, not a determined forger.
+    if os.environ.get("CLAUDECODE") or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        die("only the owner publishes: run this yourself in a terminal window")
+
+    def confirm(version: str, items: list[dict]) -> None:
+        print(releases.notes(version, items))
+        if input(f"Type {version} to publish it to main: ").strip() != version:
+            raise releases.ReleaseError("not published")
+
+    out = releases.publish(repo, pid, ticks, confirm, args.next)
+    releases.remember_tested(REGISTRY.parent / "tested.json", pid, out["items"])
+    print(f"\n{out['version']} is published. {out['next']} is open.")
+    if out["carried"]:
+        print(f"  unfinished, moved to {out['next']}: {', '.join(out['carried'])}")
+    problem = releases.github_release(repo, out["version"], out["notes"])
+    for w in out["warnings"] + ([problem] if problem else []):
+        print(f"  NOTE: {w}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="helm", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -413,6 +495,12 @@ def main() -> None:
     p_chk = sub.add_parser("check-features", help="validate a repo's features.json")
     p_chk.add_argument("repo")
     p_chk.set_defaults(fn=cmd_check_features)
+    p_rel = sub.add_parser("release", help="collect, test and publish a version")
+    p_rel.add_argument("action", choices=["status", "open", "add", "publish"])
+    p_rel.add_argument("repo", help="path or project name")
+    p_rel.add_argument("rest", nargs="*", help="version (open) or task ids (add)")
+    p_rel.add_argument("--next", help="version to open after publishing (default: one patch up)")
+    p_rel.set_defaults(fn=cmd_release)
     args = ap.parse_args()
     args.fn(args)
 

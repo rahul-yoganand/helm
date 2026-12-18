@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import gitinfo, registry
+from . import gitinfo, registry, releases
 from .config import settings
 
 FILE_NAME = "features.json"
@@ -46,6 +46,20 @@ def load_tested() -> dict:
     return json.loads(settings.tested_path.read_text())
 
 
+def release_line(pid: str, repo: Path) -> dict | None:
+    """The project card's version info."""
+    try:
+        doc = releases.load(repo)
+        if not doc:
+            return None
+        to_test = releases.untested(releases.checklist(
+            repo, pid, doc, settings.release_tests_path)) if doc["current"] else []
+        return {"current": doc["current"], "to_test": len(to_test),
+                "latest": doc["released"][0]["version"] if doc["released"] else None}
+    except releases.ReleaseError:
+        return None  # the project page shows the reason; the features are still readable
+
+
 def scan_all() -> dict:
     """Entries from all projects, plus the projects that could not be read — a broken
     file must show up as an error, not as ideas that silently don't exist."""
@@ -56,7 +70,8 @@ def scan_all() -> dict:
             repo = Path(p["path"])
             summary, entries = read(repo)
             projects.append({"id": p["id"], "summary": summary,
-                             "last_worked": gitinfo.last_worked(repo)})
+                             "last_worked": gitinfo.last_worked(repo),
+                             "release": release_line(p["id"], repo)})
             for e in entries:
                 tick = tested.get(p["id"], {}).get(e["id"])
                 features.append({**e, "project": p["id"], "tested_on": tick})

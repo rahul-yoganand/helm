@@ -83,22 +83,44 @@ class Idea extends Equatable {
       [project, id, group, name, status, problem, howToUse, gap, surfaces, where, tasks, testedOn];
 }
 
+/// A project's versions, as its card shows them.
+class ReleaseLine extends Equatable {
+  const ReleaseLine({this.current, this.latest, this.toTest = 0});
+
+  final String? current; // open, not published yet
+  final String? latest; // last published
+  final int toTest;
+
+  factory ReleaseLine.fromJson(Map<String, dynamic> json) => ReleaseLine(
+        current: json['current'] as String?,
+        latest: json['latest'] as String?,
+        toTest: (json['to_test'] as int?) ?? 0,
+      );
+
+  @override
+  List<Object?> get props => [current, latest, toTest];
+}
+
 /// One project on the overview.
 class ProjectSummary extends Equatable {
-  const ProjectSummary({required this.id, this.summary = '', this.lastWorked});
+  const ProjectSummary({required this.id, this.summary = '', this.lastWorked, this.release});
 
   final String id;
   final String summary;
   final DateTime? lastWorked;
+  final ReleaseLine? release; // null: the project doesn't use releases
 
   factory ProjectSummary.fromJson(Map<String, dynamic> json) => ProjectSummary(
         id: json['id'] as String,
         summary: (json['summary'] as String?) ?? '',
         lastWorked: DateTime.tryParse((json['last_worked'] as String?) ?? '')?.toLocal(),
+        release: json['release'] == null
+            ? null
+            : ReleaseLine.fromJson(json['release'] as Map<String, dynamic>),
       );
 
   @override
-  List<Object?> get props => [id, summary, lastWorked];
+  List<Object?> get props => [id, summary, lastWorked, release];
 }
 
 class IdeasInfo extends Equatable {

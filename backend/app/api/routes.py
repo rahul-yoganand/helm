@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
-from ..core import actions, board, features, gitinfo, registry
+from ..core import actions, board, features, gitinfo, registry, releases
 from ..core.config import settings
 from ..core.watcher import watcher
 
@@ -48,10 +48,44 @@ def put_tested(proj: str, feature_id: str, body: TestedBody) -> dict:
     return features.set_tested(proj, feature_id, body.tested)
 
 
+def _release(proj: str, change=None) -> dict:
+    """Apply a change, if any, and return the project's releases as the page shows them."""
+    repo = registry.path_of(proj)
+    try:
+        if change:
+            change(repo)
+        return {"release": releases.overview(repo, proj, settings.release_tests_path)}
+    except releases.ReleaseError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/projects/{proj}/release")
+def get_release(proj: str) -> dict:
+    return _release(proj)
+
+
+@router.put("/projects/{proj}/release/tested/{feature_id}")
+def put_release_tested(proj: str, feature_id: str, body: TestedBody) -> dict:
+    return _release(proj, lambda repo: releases.set_tick(
+        repo, proj, feature_id, body.tested, settings.release_tests_path))
+
+
+class PlanBody(BaseModel):
+    version: str | None = None
+
+
+@router.put("/projects/{proj}/plan/{feature_id}")
+def put_plan(proj: str, feature_id: str, body: PlanBody) -> dict:
+    return _release(proj, lambda repo: releases.set_plan(repo, feature_id, body.version))
+
+
 @router.get("/projects/{proj}/board")
 def get_board(proj: str) -> dict:
     repo = registry.resolve(proj)
-    return {"tasks": board.scan(repo), "statuses": board.STATUSES}
+    tasks = board.scan(repo)
+    # A project that doesn't use releases shouldn't get an empty column for them.
+    uses = (repo / releases.FILE).exists() or any(t.get("status") == "in-release" for t in tasks)
+    return {"tasks": tasks, "statuses": [s for s in board.STATUSES if uses or s != "in-release"]}
 
 
 @router.get("/projects/{proj}/tasks/{task_id}")

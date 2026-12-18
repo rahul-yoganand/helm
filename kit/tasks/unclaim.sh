@@ -21,7 +21,7 @@ feat="$(task_feature "$f")"
 featdir="$(task_feature_dir "$f")"
 branch="$(task_branch "$f")"
 if git -C "$ROOT" rev-parse --verify -q "$branch" >/dev/null; then
-  if [ -n "$(git -C "$ROOT" log --oneline "$MAIN_BRANCH..$branch" 2>/dev/null)" ] && [ "$force" != "--force" ]; then
+  if [ -n "$(git -C "$ROOT" log --oneline "$(base_ref "$(task_base "$f")")..$branch" 2>/dev/null)" ] && [ "$force" != "--force" ]; then
     die "$branch has commits — they would be LOST. Re-run with --force to discard, or submit instead."
   fi
   git -C "$ROOT" worktree remove --force "$(task_wt "$f")" 2>/dev/null || true
@@ -35,7 +35,7 @@ files="$f"; ids="$id"
 if [ -n "$feat" ]; then
   files=""; ids=""
   for sf in $(feature_files "$featdir"); do
-    case "$(fm "$sf" status)" in backlog|done) continue ;; esac
+    case "$(fm "$sf" status)" in backlog|in-release|done) continue ;; esac
     files="$files $sf"; ids="$ids$(basename "$sf" .md) "
   done
   ids="${ids% }"
@@ -47,6 +47,7 @@ for sf in $files; do
     -e "s/^owner:.*/owner:/" \
     -e "s/^claimed_at:.*/claimed_at:/" \
     -e "s/^completed_at:.*/completed_at:/"
+  if [ -n "$(fm "$sf" release)" ]; then set_release "$sf" ""; fi
   printf '\n- UNCLAIMED %s\n' "$(now)" >> "$sf"
 done
 board_commit "[board] $ids → backlog (unclaimed)"

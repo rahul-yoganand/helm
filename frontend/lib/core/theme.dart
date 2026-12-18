@@ -54,6 +54,8 @@ class AppTheme {
         return attention(scheme);
       case 'changes-requested':
         return scheme.error;
+      case 'in-release':
+        return scheme.onSurfaceVariant;
       case 'done':
         return dark ? const Color(0xFF7CC492) : const Color(0xFF2E7D46);
       default:

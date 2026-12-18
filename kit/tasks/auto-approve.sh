@@ -41,7 +41,13 @@ fi
 
 # The hard guard: never auto-merge a diff that touches the control plane or a
 # high-blast-radius path, regardless of the risk tier passed in.
-denied="$(denied_paths "$branch")"
+base="$(task_base "$f")"
+if [ "$base" != "$MAIN_BRANCH" ]; then
+  [ "$base" = "$RELEASE" ] || defer "$base is not the open release"
+  ! task_held "$f" || defer "the captain moved this out of $RELEASE"
+  fetch_base "$base"
+fi
+denied="$(denied_paths "$branch" "$(base_ref "$base")")"
 if [ -n "$denied" ]; then
   defer "diff touches protected paths (control-plane or high-blast-radius):
 $(printf '%s\n' "$denied" | sed 's/^/      /')"
@@ -50,10 +56,17 @@ fi
 # Merge. GitHub mode merges the PR via gh; local mode merges the branch directly.
 if [ "$mode" != "--local" ] && has_origin; then
   has_gh || defer "no gh CLI available to merge the PR — approve it manually"
+  pr_base="$(cd "$ROOT" && gh pr view "$branch" --json baseRefName -q .baseRefName 2>/dev/null || true)"
+  [ "$pr_base" = "$base" ] || defer "its PR goes into '${pr_base:-unknown}', not $base"
   ( cd "$ROOT" && gh pr merge "$branch" --squash ) || defer "gh pr merge failed (branch protection? no open PR?) — approve manually"
   git -C "$ROOT" fetch origin
-  git -C "$ROOT" pull --ff-only origin "$MAIN_BRANCH" \
+  if [ "$base" != "$MAIN_BRANCH" ]; then refresh_release_worktree "$base"
+  else git -C "$ROOT" pull --ff-only origin "$MAIN_BRANCH" \
     || die "PR merged but could not fast-forward $MAIN_BRANCH — pull/rebase manually, then re-run finalize"
+  fi
+elif [ "$base" != "$MAIN_BRANCH" ]; then
+  ! has_origin || defer "--local does not work for release $base when there is a remote"
+  merge_into_release "$base" "$branch" "Merge $branch: $(fm "$f" title)" || defer "could not merge into $base"
 else
   [ "$(git -C "$ROOT" branch --show-current)" = "$MAIN_BRANCH" ] || die "main checkout must be on $MAIN_BRANCH"
   git -C "$ROOT" merge --no-ff "$branch" -m "Merge $branch: $(fm "$f" title)"
@@ -61,11 +74,15 @@ fi
 
 # Supervision trail: one committed line per auto-merge so the captain can audit
 # everything that merged without them. Lives under tasks/ so board_commit snapshots it.
-merge_sha="$(git -C "$ROOT" rev-parse --short "$MAIN_BRANCH")"
+merge_sha="$(git -C "$ROOT" rev-parse --short "$(base_ref "$base")")"
 printf '%s\t%s\trisk=%s\t%s\t%s\n' "$(now)" "$done_ids" "$risk" "$merge_sha" "$(fm "$f" title)" >> "$TASKS_DIR/auto-merge.log"
 
 # Flip status → done, tear down the worktree/branch, snapshot the board (+ the log).
-finalize_done "$id" "$f" "$branch" "[board] $done_ids auto-merged (risk=$risk) → done"
+to=done; [ "$base" = "$MAIN_BRANCH" ] || to="in-release ($base)"
+finalize_done "$id" "$f" "$branch" "[board] $done_ids auto-merged (risk=$risk) → $to"
+if [ "$base" = "$MAIN_BRANCH" ]; then
+  sync_release || echo "WARNING: release $RELEASE does not have this yet — run $TASKS_DIR/sync-release.sh" >&2
+fi
 
-echo "AUTO-MERGED $done_ids → done (risk=$risk). Logged to tasks/auto-merge.log."
+echo "AUTO-MERGED $done_ids → $to (risk=$risk). Logged to tasks/auto-merge.log."
 echo "Dependent tasks may now be unblocked (./next.sh)."

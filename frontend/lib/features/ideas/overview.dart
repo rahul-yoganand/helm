@@ -68,6 +68,9 @@ class _ProjectCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final muted = theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
+    final attention = theme.textTheme.bodySmall
+        ?.copyWith(color: AppTheme.attention(scheme), fontWeight: FontWeight.w600);
+    final release = project.release;
     final unfinished = ideas.where((i) => i.isIn('unfinished')).length;
     // What you can use today, in words. Areas that are only planned wait on the project page.
     // Non-breaking spaces: a line ends between areas, never inside a name or before a dot.
@@ -110,11 +113,25 @@ class _ProjectCard extends StatelessWidget {
                     maxLines: 5,
                     overflow: TextOverflow.ellipsis),
               ),
-              if (unfinished > 0) ...[
+              if (unfinished > 0 || release != null) ...[
                 const SizedBox(height: 8),
-                Text('$unfinished unfinished',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: AppTheme.attention(scheme), fontWeight: FontWeight.w600)),
+                Row(
+                  children: [
+                    if (unfinished > 0) Text('$unfinished unfinished', style: attention),
+                    const Spacer(),
+                    if (release?.current != null)
+                      Text.rich(
+                        TextSpan(children: [
+                          TextSpan(text: release!.current),
+                          if (release.toTest > 0)
+                            TextSpan(text: '  ${release.toTest} to test', style: attention),
+                        ]),
+                        style: muted,
+                      )
+                    else if (release?.latest != null)
+                      Text(release!.latest!, style: muted),
+                  ],
+                ),
               ],
             ],
           ),

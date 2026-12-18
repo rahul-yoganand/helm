@@ -73,7 +73,8 @@ tasks/phase-N/               # a phase = up to 5 feature folders, nothing else
 | `kind` | `feature` `chore` `milestone` `epic` `contract` | epics are decomposed, never implemented directly; contracts pin interfaces |
 | `complexity` | `trivial` `standard` `complex` | effort estimate set at task creation; drives `model` |
 | `model` | `haiku` `sonnet` `opus` | Claude model the crew agent runs on (see Model routing) |
-| `depends_on` | task ids | a task is claimable only when all deps are `done` |
+| `depends_on` | task ids | a task is claimable only when all deps are `done` (or `in-release`, for the same release) |
+| `release` | set by `claim.sh` | the version the work goes into; absent means main |
 
 Feature membership is NOT a frontmatter field — it's the task file's folder (see Folder
 layout above and core idea 6).
@@ -111,6 +112,29 @@ frontmatter before the task is claimed.
                                                                         done
 ```
 
+## Releases (optional)
+
+With a release open (`helm release open <repo> v1.2.0`), finished features collect on the
+release branch until the captain has tested that version:
+
+```
+in-review ── approve.sh ──► in-release ── helm release publish ──► done
+             (PR merged into the release)   (captain only: merged to main, tagged)
+```
+
+- `releases.json` on main holds the open version, the captain's choices (this version, the next,
+  or Later) and what each version changed. Written by Helm only. The board stays on main.
+- A task's `release:` field, set by `claim.sh`, says where it goes. Without it: main.
+- A dependency that is `in-release` unblocks work for the same release.
+- **Urgent fix:** `claim.sh <id> <agent> --urgent` starts from main; `approve.sh` then copies
+  main into the release. If that reports a conflict, resolve it and run `./sync-release.sh`.
+- **Testing:** the captain ticks each new or changed feature in the Helm dashboard. If what the
+  feature does changes afterwards, the tick no longer counts.
+- **Publishing** refuses while anything is unticked, waiting for review, or on main but not in
+  the release. Unfinished work moves to the next version.
+
+Without an open release nothing here applies: work starts from main and goes back to main.
+
 ## Agent protocol (follow exactly)
 
 1. `./next.sh [--area <area>]` — see what's claimable (or resumable).
@@ -141,7 +165,7 @@ skill) to orient yourself before reading many files — it is far cheaper than b
 
 ## Human (captain) protocol
 
-- Review the PR on GitHub (or `git diff main...task/<id>` / `main...feat/<slug>` locally).
+- Review the PR on GitHub (or run the `git diff` line `submit.sh` printed).
 - **Approve path:** approve & merge the PR on GitHub, then `./approve.sh <id>` — verifies the
   merge, fast-forwards main, flips status to `done`, removes worktree + branch, commits the
   board state. (No remote / offline: `./approve.sh <id> --local` reviews-then-merges locally.)
@@ -206,11 +230,13 @@ firstmate to raise or lower it for a session if you want more or less parallelis
 |---|---|---|
 | `next.sh [--area X]` | agent | claimable + resumable tasks |
 | `board.sh` | anyone | full board grouped by status |
-| `claim.sh <id> <agent>` | agent | atomic claim → branch + worktree (feature tasks share `feat/<slug>`) |
+| `next-id.sh` | agent | next free task id, checked across all branches |
+| `claim.sh <id> <agent> [--urgent]` | agent | atomic claim → branch + worktree (feature tasks share `feat/<slug>`) |
 | `submit.sh <id> [--local]` | agent | commit, push, open PR, → in-review (whole feature: one PR) |
 | `approve.sh <id> [--local]` | human | after PR merge: sync main, cleanup, → done (whole feature) |
 | `auto-approve.sh <id> <risk> [--local]` | firstmate | low-risk fast path: merge + finalize, only when `auto_merge.enabled` and the diff clears the deny-lists |
 | `reject.sh <id> "reason"` | human | → changes-requested (owner keeps task; whole feature) |
+| `sync-release.sh` | either | copy what is new on main into the open release |
 | `unclaim.sh <id> [--force]` | either | abandon a claim → backlog (whole feature) |
 
 > **GitHub note:** with a configured `origin` remote and the GitHub CLI (`brew install gh &&

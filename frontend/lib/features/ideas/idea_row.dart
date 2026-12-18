@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../core/detail_field.dart';
 import '../../core/theme.dart';
+import '../releases/release_cards.dart';
+import '../releases/release_cubit.dart';
 import 'ideas_bloc.dart';
 import 'ideas_event.dart';
 import 'ideas_model.dart';
@@ -30,6 +32,10 @@ class IdeaRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final muted = TextStyle(color: scheme.onSurfaceVariant);
     final unfinished = idea.isIn('unfinished');
+    final release = context.watch<ReleaseCubit>().state;
+    // Only work that isn't finished can still be put in a release.
+    final info = release.project == idea.project && idea.status != 'built' ? release.info : null;
+    final plan = info?.plan[idea.id];
     return ExpansionTile(
       key: PageStorageKey('tile:${idea.project}/${idea.id}'),
       shape: const Border(),
@@ -53,6 +59,10 @@ class IdeaRow extends StatelessWidget {
             const SizedBox(width: 12),
             Text(idea.project, style: muted),
           ],
+          if (plan != null) ...[
+            const SizedBox(width: 12),
+            Text(planLabel(plan), style: muted),
+          ],
           if (!compact || unfinished) ...[
             const SizedBox(width: 12),
             Text(
@@ -65,11 +75,24 @@ class IdeaRow extends StatelessWidget {
         ],
       ),
       children: [
-        if (idea.gap.isNotEmpty) _Field('Note', idea.gap),
-        if (idea.howToUse.isNotEmpty) _Field('How to use', idea.howToUse, copyable: true),
-        if (idea.surfaces.isNotEmpty) _Field('Available in', idea.surfaces.join(', ')),
-        if (idea.where.isNotEmpty) _Field('Code', idea.where.join('\n')),
-        if (idea.tasks.isNotEmpty) _Field('Tasks', idea.tasks.join(', ')),
+        if (idea.gap.isNotEmpty) DetailField('Note', idea.gap),
+        if (idea.howToUse.isNotEmpty) DetailField('How to use', idea.howToUse, copyable: true),
+        if (idea.surfaces.isNotEmpty) DetailField('Available in', idea.surfaces.join(', ')),
+        if (idea.where.isNotEmpty) DetailField('Code', idea.where.join('\n')),
+        if (idea.tasks.isNotEmpty) DetailField('Tasks', idea.tasks.join(', ')),
+        if (info != null && info.options.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 110,
+                  child: Text('Release', style: Theme.of(context).textTheme.labelLarge),
+                ),
+                PlanPicker(feature: idea.id, info: info),
+              ],
+            ),
+          ),
         if (idea.canBeTested)
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
@@ -82,39 +105,6 @@ class IdeaRow extends StatelessWidget {
                 context.read<IdeasBloc>().add(IdeaTestedToggled(idea, tested: v ?? false)),
           ),
       ],
-    );
-  }
-}
-
-class _Field extends StatelessWidget {
-  const _Field(this.label, this.value, {this.copyable = false});
-
-  final String label;
-  final String value;
-  final bool copyable;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 110,
-            child: Text(label, style: Theme.of(context).textTheme.labelLarge),
-          ),
-          // Not SelectableText: its inner scrollable reads the tile's PageStorage slot
-          // (a bool) as a scroll offset and throws.
-          Expanded(child: SelectionArea(child: Text(value))),
-          if (copyable)
-            IconButton(
-              tooltip: 'Copy',
-              icon: const Icon(Icons.copy, size: 18),
-              onPressed: () => Clipboard.setData(ClipboardData(text: value)),
-            ),
-        ],
-      ),
     );
   }
 }
