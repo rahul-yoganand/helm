@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
-from ..core import actions, board, gitinfo, registry
+from ..core import actions, board, features, gitinfo, registry
 from ..core.config import settings
 from ..core.watcher import watcher
 
@@ -20,6 +20,7 @@ def projects() -> dict:
     reg = registry.load()
     for p in reg["projects"]:
         try:
+            # resolve() rejects a repo without a board, which lands in the except below
             tasks = board.scan(registry.resolve(p["id"]))
             p["counts"] = {st: sum(1 for t in tasks if t.get("status") == st)
                            for st in board.STATUSES}
@@ -31,6 +32,20 @@ def projects() -> dict:
 @router.post("/projects/{proj}/activate")
 def activate(proj: str) -> dict:
     return registry.set_active(proj)
+
+
+@router.get("/features")
+def get_features() -> dict:
+    return features.scan_all()
+
+
+class TestedBody(BaseModel):
+    tested: bool
+
+
+@router.put("/projects/{proj}/features/{feature_id}/tested")
+def put_tested(proj: str, feature_id: str, body: TestedBody) -> dict:
+    return features.set_tested(proj, feature_id, body.tested)
 
 
 @router.get("/projects/{proj}/board")

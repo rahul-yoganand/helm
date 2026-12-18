@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 
 import '../features/activity/activity_screen.dart';
 import '../features/board/board_screen.dart';
+import '../features/ideas/ideas_screen.dart';
 import '../features/projects/projects_screen.dart';
 import '../features/task_detail/task_detail_screen.dart';
 
@@ -12,8 +13,14 @@ class AppRouter {
 
   static GoRouter create() {
     return GoRouter(
-      initialLocation: '/',
+      initialLocation: '/ideas',
       routes: [
+        GoRoute(
+          path: '/ideas',
+          name: 'ideas',
+          builder: (context, state) =>
+              IdeasScreen(initialProject: state.uri.queryParameters['project']),
+        ),
         GoRoute(
           path: '/',
           name: 'projects',

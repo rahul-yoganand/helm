@@ -74,6 +74,16 @@ if [ "$(git -C "$ROOT" rev-parse "$MAIN_BRANCH")" != "$(git -C "$wt" merge-base 
   echo "merged cleanly."
 fi
 
+# Idea index: shipped work must be findable later. Once main has a features.json, a
+# branch has to update it, or say why not with a "Features: none (<why>)" commit line.
+if git -C "$ROOT" cat-file -e "$MAIN_BRANCH:features.json" 2>/dev/null; then
+  if git -C "$wt" diff --quiet "$MAIN_BRANCH...$branch" -- features.json \
+     && ! git -C "$wt" log --format=%B "$MAIN_BRANCH..$branch" | grep '^Features: none' >/dev/null; then
+    die "features.json not updated. Update this feature's entry in $wt/features.json and commit it. If nothing the owner can use changed, commit with a line 'Features: none (<why>)'. Then re-run."
+  fi
+  python3 -m json.tool "$wt/features.json" >/dev/null || die "features.json is not valid JSON"
+fi
+
 # PR title/body: one task, or the whole feature's task list.
 pr_title="$id: $title"
 pr_body="Implements task \`$id\` — see \`${f#$ROOT/}\`."

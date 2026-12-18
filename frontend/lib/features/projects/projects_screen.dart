@@ -20,7 +20,16 @@ class ProjectsScreen extends StatelessWidget {
       create: (context) => ProjectsBloc(ProjectsRepository(context.read<ApiClient>()))
         ..add(const ProjectsRequested()),
       child: Scaffold(
-        appBar: AppBar(title: const Text('Helm — Projects')),
+        appBar: AppBar(
+          title: const Text('Task boards'),
+          actions: [
+            TextButton(
+              onPressed: () => context.go('/ideas'),
+              child: const Text('Projects'),
+            ),
+            const SizedBox(width: 12),
+          ],
+        ),
         body: BlocBuilder<ProjectsBloc, ProjectsState>(
           builder: (context, state) {
             return switch (state) {
@@ -71,6 +80,11 @@ class _ProjectList extends StatelessWidget {
                           .join(' · '),
                     ),
               onTap: () {
+                if (p.counts == null) {
+                  // No task board to open; its ideas are still worth seeing.
+                  context.go('/ideas?project=${Uri.encodeQueryComponent(p.id)}');
+                  return;
+                }
                 context.read<ProjectsBloc>().add(ProjectActivated(p.id));
                 context.go('/p/${p.id}');
               },

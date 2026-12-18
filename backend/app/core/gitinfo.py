@@ -33,6 +33,13 @@ def worktrees(repo: Path) -> list[dict]:
     return result
 
 
+def last_worked(repo: Path) -> str | None:
+    """ISO date of the newest real commit on any local branch. Board bookkeeping and
+    merges don't count as work."""
+    return _run(["git", "log", "--branches", "-1", "--no-merges", "--invert-grep",
+                 r"--grep=^\[board\]", "--format=%cI"], repo).strip() or None
+
+
 def activity(repo: Path, limit: int = 50) -> list[dict]:
     """The [board] commit stream on the main checkout = the board's audit log."""
     out = _run(["git", "log", f"--grep=^\\[board\\]", "-n", str(limit),

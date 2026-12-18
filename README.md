@@ -21,6 +21,24 @@ and backlog tasks; reviewer = read-only no-mistakes gate enforced by a PostToolU
 - **`frontend/`** — Flutter desktop dashboard: kanban board, task detail, agent/worktree
   status, activity feed, claim/approve/reject/unclaim buttons.
 
+## Ideas: what is built, across every project
+
+Each repo keeps a `features.json`: the problem each feature solves, its status, where it
+lives and how to use it. The dashboard opens on **Ideas**, one searchable list of them all.
+
+```bash
+helm register <repo>          # track a repo (no board needed) and add the agent rule
+helm features weak clips      # search every project from the terminal
+helm check-features <repo>    # validate a repo's features.json
+```
+
+The rule (`kit/snippets/features-rule.md`) makes agents search before building and update the
+entry when they finish; `submit.sh` refuses board work that does neither. Your "tested" ticks
+are stored in `~/.helm/tested.json`, never in the repos.
+
+Without Xcode the dashboard runs in a browser: `cd frontend && flutter build web
+--no-web-resources-cdn`, start the backend, and open http://127.0.0.1:8642.
+
 ## Install
 
 ```bash

@@ -19,16 +19,21 @@ def save(reg: dict) -> None:
     settings.registry_path.write_text(json.dumps(reg, indent=2) + "\n")
 
 
-def resolve(proj_id: str) -> Path:
+def path_of(proj_id: str) -> Path:
     """Registry id -> repo path. Only registered ids are ever accepted over HTTP,
     so a request can never point the backend at an arbitrary filesystem path."""
     for p in load()["projects"]:
         if p["id"] == proj_id:
-            path = Path(p["path"])
-            if not (path / "tasks").is_dir():
-                raise HTTPException(409, f"project '{proj_id}' has no tasks/ board at {path}")
-            return path
-    raise HTTPException(404, f"unknown project '{proj_id}' — register it with `helm init`")
+            return Path(p["path"])
+    raise HTTPException(404, f"unknown project '{proj_id}' — add it with `helm register`")
+
+
+def resolve(proj_id: str) -> Path:
+    """Like path_of, for endpoints that need the repo's task board."""
+    path = path_of(proj_id)
+    if not (path / "tasks").is_dir():
+        raise HTTPException(409, f"project '{proj_id}' has no tasks/ board at {path}")
+    return path
 
 
 def set_active(proj_id: str) -> dict:
