@@ -12,6 +12,7 @@ class Settings(BaseSettings):
 
     port: int = 8642  # not 8000: Kestrel's backend already owns that locally
     registry_path: Path = Path.home() / ".helm" / "projects.json"
+    tested_path: Path = Path.home() / ".helm" / "tested.json"
     # How long a `gh pr view` result is reused before re-querying (seconds).
     pr_cache_ttl: float = 30.0
 

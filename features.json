@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "project": "helm",
+  "summary": "Task boards and this overview",
+  "scanned": {
+    "date": "2026-12-18",
+    "branch": "main",
+    "commit": "29369cc"
+  },
+  "legend": {
+    "built": "merged and reachable",
+    "partial": "merged, but something is missing (see gap)",
+    "unmerged": "built on a branch only",
+    "planned": "idea, research or contract only"
+  },
+  "features": [
+    {
+      "id": "workflow-kit",
+      "name": "Task board and agent kit",
+      "problem": "Run Claude agents on a repo in an organised way",
+      "status": "built",
+      "surfaces": [
+        "cli"
+      ],
+      "how_to_use": "helm init <repo> --preset default; later helm update <repo>",
+      "where": [
+        "helm",
+        "kit/kit.json"
+      ],
+      "gap": "",
+      "tasks": []
+    },
+    {
+      "id": "dashboard",
+      "name": "Project dashboard",
+      "problem": "See every project's tasks in one place",
+      "status": "built",
+      "surfaces": [
+        "ui",
+        "api"
+      ],
+      "how_to_use": "start-helm.sh",
+      "where": [
+        "frontend/lib/features/board/board_screen.dart",
+        "frontend/lib/features/projects/projects_screen.dart"
+      ],
+      "gap": "",
+      "tasks": []
+    },
+    {
+      "id": "review-gate",
+      "name": "Automatic review gate",
+      "problem": "Catch bad agent work before I approve",
+      "status": "built",
+      "surfaces": [
+        "agent"
+      ],
+      "how_to_use": "Runs by itself when a task is submitted",
+      "where": [
+        "kit/claude/hooks/gate-on-submit.sh"
+      ],
+      "gap": "",
+      "tasks": []
+    },
+    {
+      "id": "auto-merge",
+      "name": "Low-risk auto-merge",
+      "problem": "Approving trivial work wastes time",
+      "status": "built",
+      "surfaces": [
+        "cli"
+      ],
+      "how_to_use": "Set auto_merge.enabled: true in a repo's .helm-kit.json",
+      "where": [
+        "kit/tasks/auto-approve.sh"
+      ],
+      "gap": "Off by default",
+      "tasks": []
+    },
+    {
+      "id": "activity",
+      "name": "Agent and activity feed",
+      "problem": "See what the agents are doing now",
+      "status": "built",
+      "surfaces": [
+        "ui",
+        "api"
+      ],
+      "how_to_use": "Dashboard > Activity",
+      "where": [
+        "frontend/lib/features/activity/activity_screen.dart"
+      ],
+      "gap": "",
+      "tasks": []
+    },
+    {
+      "id": "idea-index",
+      "name": "Idea index across all projects",
+      "problem": "I forget what I built, where it is and how to use it",
+      "status": "built",
+      "surfaces": [
+        "ui",
+        "cli",
+        "api"
+      ],
+      "how_to_use": "start-helm.sh opens the overview: click a project or search; or helm features <words>",
+      "where": [
+        "frontend/lib/features/ideas/ideas_screen.dart",
+        "backend/app/core/features.py",
+        "helm",
+        "kit/snippets/features-rule.md"
+      ],
+      "gap": "",
+      "tasks": []
+    },
+    {
+      "id": "idea-rule",
+      "name": "Rule: agents check and update the idea index",
+      "problem": "New ideas get built twice or don't link up with existing features",
+      "status": "built",
+      "surfaces": [
+        "agent"
+      ],
+      "how_to_use": "Runs by itself in every registered project; add one with helm register <repo>",
+      "where": [
+        "kit/snippets/features-rule.md",
+        "kit/tasks/submit.sh"
+      ],
+      "gap": "",
+      "tasks": []
+    }
+  ]
+}

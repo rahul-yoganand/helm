@@ -4,7 +4,10 @@
 Commands:
   helm init <repo> [--preset <name|path>] [--force]   install the kit
   helm update <repo>                                  re-stamp unmodified kit files
+  helm register <repo>                                track a repo without installing a board
   helm list                                           show registered projects
+  helm features [words...] [--project P] [--status S] search what is built, in every project
+  helm check-features <repo>                          validate a repo's features.json
 
 Stdlib-only on purpose: the kit is JSON presets + {{placeholder}} substitution +
 a JSON merge into .claude/settings.json — none of which needs a dependency, and
@@ -26,6 +29,10 @@ REGISTRY = Path.home() / ".helm" / "projects.json"
 KIT_VERSION = json.loads((KIT / "kit.json").read_text())["version"]
 MANIFEST_NAME = ".helm-kit.json"
 MARK_BEGIN, MARK_END = "<!-- helm:begin -->", "<!-- helm:end -->"
+# The idea-index rule has its own block so it also works in repos without a board,
+# and can be refreshed without touching the workflow block.
+FEATURES_MARKS = ("<!-- helm-features:begin -->", "<!-- helm-features:end -->")
+FEATURE_STATUSES = ["built", "partial", "unmerged", "planned"]
 
 # Soft cap on concurrent crew subagents the firstmate spawns for a project,
 # absent an explicit "max_parallel_agents" in the preset or a --max-parallel
@@ -129,20 +136,30 @@ def write_file(repo: Path, rel: str, content: bytes, executable: bool) -> None:
         dest.chmod(dest.stat().st_mode | 0o111)
 
 
-def upsert_marker_block(path: Path, block: str) -> str:
-    """Insert or replace the helm-managed block in CLAUDE.md / AGENTS.md."""
-    wrapped = f"{MARK_BEGIN}\n{block.rstrip()}\n{MARK_END}\n"
+def upsert_marker_block(path: Path, block: str,
+                        marks: tuple[str, str] = (MARK_BEGIN, MARK_END)) -> str:
+    """Insert or replace a helm-managed block in CLAUDE.md / AGENTS.md."""
+    begin, end = marks
+    wrapped = f"{begin}\n{block.rstrip()}\n{end}\n"
     if path.exists():
         text = path.read_text()
-        if MARK_BEGIN in text and MARK_END in text:
-            pre, rest = text.split(MARK_BEGIN, 1)
-            _, post = rest.split(MARK_END, 1)
+        if begin in text and end in text:
+            pre, rest = text.split(begin, 1)
+            _, post = rest.split(end, 1)
             path.write_text(pre + wrapped + post.lstrip("\n"))
             return "updated"
         path.write_text(text.rstrip("\n") + "\n\n" + wrapped)
         return "appended"
     path.write_text(wrapped)
     return "created"
+
+
+def install_features_rule(repo: Path) -> None:
+    """Tell agents to check and maintain features.json. AGENTS.md only if the repo has one."""
+    block = (KIT / "snippets/features-rule.md").read_text()
+    upsert_marker_block(repo / "CLAUDE.md", block, FEATURES_MARKS)
+    if (repo / "AGENTS.md").exists():
+        upsert_marker_block(repo / "AGENTS.md", block, FEATURES_MARKS)
 
 
 def merge_settings_hook(repo: Path) -> str:
@@ -202,6 +219,7 @@ def cmd_init(args: argparse.Namespace) -> None:
     block = render((KIT / "snippets/CLAUDE-workflow.md.tmpl").read_text(), build_mapping(preset))
     claude_md = upsert_marker_block(repo / "CLAUDE.md", block)
     agents_md = upsert_marker_block(repo / "AGENTS.md", block)
+    install_features_rule(repo)
     hook = merge_settings_hook(repo)
 
     manifest = {
@@ -250,6 +268,7 @@ def cmd_update(args: argparse.Namespace) -> None:
                    build_mapping(manifest["preset"]))
     for name in ("CLAUDE.md", "AGENTS.md"):
         upsert_marker_block(repo / name, block)
+    install_features_rule(repo)
 
     manifest["kit_version"] = KIT_VERSION
     manifest["files"] = {rel: sha(c) for rel, (c, _) in outputs.items()}
@@ -270,6 +289,103 @@ def cmd_list(_args: argparse.Namespace) -> None:
         print(f"{mark} {p['id']:<12} {p['path']}")
 
 
+def cmd_register(args: argparse.Namespace) -> None:
+    repo = resolve_repo(args.repo)
+    install_features_rule(repo)
+    pid = register(repo)
+    print(f"registered '{pid}'; idea-index rule is in CLAUDE.md")
+    if not (repo / "features.json").exists():
+        print("  no features.json yet — ask Claude in that repo to create one")
+
+
+def read_features(repo: Path) -> list[dict]:
+    return json.loads((repo / "features.json").read_text())["features"]
+
+
+def cmd_features(args: argparse.Namespace) -> None:
+    """Search every project. Entries matching all words come first; with no full match,
+    the closest ones are shown, so a differently worded idea still surfaces."""
+    if not REGISTRY.exists():
+        die("no projects registered — run `helm register <repo>`")
+    words = [w.lower() for w in " ".join(args.words).split()]
+    hits = []
+    for p in json.loads(REGISTRY.read_text())["projects"]:
+        if args.project and p["id"] != args.project.lower():
+            continue
+        try:
+            entries = read_features(Path(p["path"]))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"WARNING: {p['id']}: cannot read features.json ({exc})", file=sys.stderr)
+            continue
+        for e in entries:
+            if args.status and e["status"] != args.status:
+                continue
+            text = " ".join([p["id"], e["id"], e["name"], e.get("problem", ""),
+                             e.get("how_to_use", ""), e.get("gap", "")]).lower()
+            score = sum(w in text for w in words)
+            if score or not words:
+                hits.append((score, p["id"], e))
+    full = [h for h in hits if h[0] == len(words)]
+    if not full and hits:
+        best = max(h[0] for h in hits)
+        full = [h for h in hits if h[0] == best]
+        print(f"No entry has every word. Closest ({best} of {len(words)} words):\n")
+    if not full:
+        print("No match: nothing like this is recorded in any project."); return
+    # A vague word can match half the index; names are enough to pick from, and agents
+    # pay for every line.
+    brief = len(full) > 8
+    for _, pid, e in full:
+        print(f"[{e['status']}] {pid}: {e['name']}  ({e['id']})")
+        if brief:
+            continue
+        for label, key in (("solves", "problem"), ("use", "how_to_use"), ("missing", "gap")):
+            if e.get(key):
+                print(f"    {label}: {e[key]}")
+        if e.get("where"):
+            print(f"    code: {', '.join(e['where'])}")
+    if brief:
+        print(f"\n{len(full)} matches, names only. Add a word or --project for details.")
+
+
+def feature_problems(repo: Path) -> list[str]:
+    try:
+        entries = read_features(repo)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return [f"cannot read features.json: {exc}"]
+    problems, seen = [], set()
+    for i, e in enumerate(entries):
+        if not isinstance(e, dict) or not all(
+                isinstance(e.get(k), str) and e[k] for k in ("id", "name", "problem")):
+            problems.append(f"entry {i}: id, name and problem are required"); continue
+        eid = e["id"]
+        if eid in seen:
+            problems.append(f"{eid}: duplicate id")
+        seen.add(eid)
+        if e.get("status") not in FEATURE_STATUSES:
+            problems.append(f"{eid}: status must be one of {', '.join(FEATURE_STATUSES)}")
+        if e.get("status") == "built" and not e.get("how_to_use"):
+            problems.append(f"{eid}: built, so how_to_use is required")
+        if e.get("status") in ("partial", "unmerged") and not e.get("gap"):
+            problems.append(f"{eid}: {e['status']}, so gap must say what is missing")
+        for key in ("surfaces", "where", "tasks"):
+            if not isinstance(e.get(key), list):
+                problems.append(f"{eid}: {key} must be a list")
+        for w in e["where"] if isinstance(e.get("where"), list) else []:
+            if not (repo / w).exists():
+                problems.append(f"{eid}: no such path: {w}")
+    return problems
+
+
+def cmd_check_features(args: argparse.Namespace) -> None:
+    problems = feature_problems(resolve_repo(args.repo))
+    for p in problems:
+        print(f"  {p}", file=sys.stderr)
+    if problems:
+        die(f"features.json has {len(problems)} problem(s)")
+    print("features.json is valid")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="helm", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -286,6 +402,17 @@ def main() -> None:
     p_up.add_argument("repo")
     p_up.set_defaults(fn=cmd_update)
     sub.add_parser("list", help="show registered projects").set_defaults(fn=cmd_list)
+    p_reg = sub.add_parser("register", help="track a repo without installing a board")
+    p_reg.add_argument("repo")
+    p_reg.set_defaults(fn=cmd_register)
+    p_feat = sub.add_parser("features", help="search what is built, in every project")
+    p_feat.add_argument("words", nargs="*")
+    p_feat.add_argument("--project")
+    p_feat.add_argument("--status", choices=FEATURE_STATUSES)
+    p_feat.set_defaults(fn=cmd_features)
+    p_chk = sub.add_parser("check-features", help="validate a repo's features.json")
+    p_chk.add_argument("repo")
+    p_chk.set_defaults(fn=cmd_check_features)
     args = ap.parse_args()
     args.fn(args)
 
