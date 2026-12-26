@@ -1,14 +1,14 @@
 ---
 id: T-XXX
-title: short imperative title
+title: the outcome, in a few words
 phase: 0
 area: {{default_area}}             # {{areas_pipe}}
-kind: feature             # feature | chore | milestone | epic | contract
-complexity: standard      # trivial | standard | complex — see "Model routing" in tasks/README.md
-model: sonnet             # haiku | sonnet | opus — Claude model the crew agent should run on
+kind: feature             # feature | chore | epic | contract
+complexity: standard      # trivial | standard | complex
+model: sonnet             # haiku | sonnet | opus, see "Choosing a model" in tasks/README.md
 status: backlog           # backlog | in-progress | in-review | changes-requested | done
 owner:                    # set by claim.sh
-depends_on: []            # e.g. [T-001, T-002] — all must be done before claiming
+depends_on: []            # tasks that must be done first, e.g. [T-001]
 created: {{today}}
 claimed_at:
 completed_at:
@@ -16,55 +16,20 @@ approved_at:
 ---
 
 ## Goal
-One or two sentences: what this task delivers and why.
+What will be different for the person using it, and why it matters. Not how to build it.
 
-## Acceptance criteria
-- [ ] concrete, checkable outcome
-- [ ] ...
+## Done when
+- [ ] something a person could check by using the app
+- [ ] what happens when the input is wrong or missing
 
-## Files to create / modify
-- `path/to/file` — what changes
+## Out of scope
+What not to touch or add.
 
-## How to verify
-Exact commands / UI steps to prove it works end-to-end (not just "tests pass").
+## Notes
+Assumptions made, useful files, links. Leave out if empty.
 
-## Constraints
-- Work ONLY in your worktree (`.worktrees/<id>`, or `.worktrees/feat-<slug>` for feature
-  tasks); commit on your task/feature branch, never on main.
-- Add clear code comments (see /CLAUDE.md). Reuse existing utilities; do not duplicate.
-- Merge happens via PR approval only — never merge or push main yourself.
+## Proof
+<!-- Filled in by the agent before submitting: commands run, what was seen, what was tried in
+order to break it, and anything not checked. Paste real output. submit.sh copies it into the PR. -->
 
 ## Agent log
-<!-- The claiming agent appends progress notes here (via the main checkout). -->
-
-<!--
-Model routing (set complexity + model together when creating the task):
-- trivial  → haiku  — mechanical work with no design decisions: renames, config tweaks,
-  doc updates, adding a field to an existing pattern, copy changes.
-- standard → sonnet — typical single-area feature/chore with clear acceptance criteria.
-  This is the default when unsure.
-- complex  → opus   — architectural or cross-cutting changes, ambiguous requirements,
-  gnarly debugging, epic decomposition, contract design, security-sensitive work.
-The firstmate passes `model` as the Agent-tool model override when spawning the crew
-agent for this task; the orchestrating session itself stays on the high model.
-
-Feature grouping (set when creating tasks inside a phase) — STRUCTURAL, not a field:
-- Put every task that belongs to the same user-facing feature in the SAME FOLDER:
-  tasks/phase-N/<kebab-slug>/T-XXX.md. The folder name IS the feature slug — there is no
-  `feature:` frontmatter field to keep in sync. mkdir the folder, then create its task
-  files inside it. The feature is worked in the shared `feat/<slug>` worktree (up to 3 crew
-  agents, each on its own tasks) and submitted ONCE — one complete PR per feature instead
-  of a PR per task. Within-feature `depends_on` orders the tasks without blocking the
-  shared claim (the firstmate sequences dependent tasks).
-- EVERY task lives inside a feature folder — never directly in tasks/phase-N/. One-off
-  chores, contracts, and epics get their own small (even single-task) feature folder.
-- A phase holds at most 5 features: create tasks in a new tasks/phase-(N+1)/ only once
-  the current phase already has 5 feature folders.
-
-Dependency tips:
-- Keep depends_on liberal. If B only needs A's *interface* (API shape, schema, file format),
-  don't depend on A itself — create a small `kind: contract` task that writes the agreed
-  interface to docs/contracts/<name>.md, and have BOTH A and B depend on the contract task.
-  A and B then run in parallel against the draft contract; the contract can be revised later
-  by a follow-up task.
--->

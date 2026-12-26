@@ -8,6 +8,7 @@ steer it from a desktop dashboard.
 target repo (spawns crew, monitors, relays); crew = dev subagents that each claim ONE task,
 work in an isolated git worktree, and submit for review; researcher = drafts research briefs
 and backlog tasks; reviewer = read-only no-mistakes gate enforced by a PostToolUse hook.
+Every crew agent also proves its work with the repo's own `verify` skill before submitting.
 
 ## Parts
 
@@ -20,6 +21,16 @@ and backlog tasks; reviewer = read-only no-mistakes gate enforced by a PostToolU
   WebSocket, and runs board actions by shelling out to that repo's own `tasks/*.sh` scripts.
 - **`frontend/`** — Flutter desktop dashboard: kanban board, task detail, agent/worktree
   status, activity feed, claim/approve/reject/unclaim buttons.
+
+## From goal to merged
+
+One feature is one goal. An agent builds it, proves it with the repo's `verify` skill, and a
+separate reviewer checks it. Low-risk work can merge itself once `.claude/skills/verify/run` passes
+(off by default). For the rest you reply `approve T-123` in Claude Code. The approval works once
+and only for the commit you were shown. Details: `kit/tasks/README.md.tmpl`.
+
+`helm chore <repo> [flaky-tests|dead-code|docs|dependencies|lessons]` runs one upkeep job
+unattended and opens at most one PR. It skips when three features already wait for you.
 
 ## Ideas: what is built, across every project
 

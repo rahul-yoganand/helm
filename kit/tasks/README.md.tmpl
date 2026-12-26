@@ -1,220 +1,91 @@
-# {{project_name}} — Agentic Task Board (worktree + PR edition)
+# {{project_name}} task board
 
-A file-based work queue for autonomous agents. Every phase is a set of **features**
-(folders), every feature a set of tasks. One agent takes one unit of work — one or more
-tasks of a single feature — implements it in an **isolated git worktree**, and stops; the
-complete feature ships as **ONE PR**. Nothing merges until *you* (the captain)
-approve — unless you opt into **captain-gated auto-merge** for low-risk changes (off by
-default; see below). Independent tasks run **in parallel** — each claim gets its own branch +
-worktree.
+One feature is one goal, one worktree and one PR. The board is plain files in git.
 
-Roles: **captain** = the human (approves/rejects), **firstmate** = the main Claude Code
-session (spawns crew, monitors, relays), **crew** = the dev subagents in `.claude/agents/`,
-**researcher** = drafts research briefs and backlog tasks, **reviewer** = read-only quality gate.
-
----
-
-## Core ideas
-
-1. **A task is ONE file that never moves.** `tasks/phase-N/<feature-slug>/T-XXX.md` —
-   a phase contains feature folders, a feature folder contains tasks — with `status:` in its
-   frontmatter as the single source of truth:
-   `backlog → in-progress → in-review → changes-requested → done` (blocked is computed from deps).
-2. **Claiming is atomic via git.** `claim.sh` creates branch `task/<id>` — git ref creation is
-   atomic, so two agents claiming simultaneously get exactly one winner. No status database,
-   no file moves, no double-booking.
-3. **Worktrees give parallelism.** Each claim materializes `.worktrees/<id>` on its own branch.
-   Agents on independent tasks never touch each other's files.
-4. **The PR is the approval gate.** Agents commit *only on their task branch* and open a PR.
-   Merge happens only after your approval. On reject, the task goes to `changes-requested` —
-   **not** back to backlog — and the same owner resumes in the same worktree.
-5. **Contracts unlock parallelism.** When task B only needs task A's *interface*, don't chain
-   B on A. Create a small `kind: contract` task that writes the agreed interface (API shape,
-   schema, file format) to `docs/contracts/<name>.md`; both A and B depend on the contract,
-   run in parallel, and a later task may revise the contract if reality disagrees.
-6. **Features ship as ONE PR — and grouping is a real folder, not a tag.** Inside a phase,
-   put every task belonging to the same user-facing feature in the SAME FOLDER:
-   `tasks/phase-N/<feature-slug>/T-XXX.md`. The folder name IS the feature slug — there is
-   no field to keep in sync; a task's location is its feature. The feature is worked in ONE
-   shared worktree (`.worktrees/feat-<slug>`, branch `feat/<slug>`) — up to 3 crew agents
-   may share it (each on its own tasks/files, coordinated by the firstmate) — and it is
-   submitted ONCE when the whole feature is implemented: one complete, reviewable PR per
-   feature instead of a fragmented PR per task. Within-feature `depends_on` orders the
-   tasks; it doesn't block claiming the next one in the same worktree (the firstmate
-   sequences dependent tasks). Approve/reject/unclaim on any task of a feature applies to
-   the whole feature. EVERY task lives in a feature folder — one-off chores, contracts,
-   and epics get their own small (even single-task) feature folder rather than sitting
-   directly in `tasks/phase-N/`.
-7. **Phases are capped at 5 features.** A phase is a build-order bucket of feature
-   folders and nothing else. Create the next `tasks/phase-(N+1)/` only once the current
-   phase already holds 5 feature folders.
-
-## Folder layout
-
-```
-tasks/phase-N/               # a phase = up to 5 feature folders, nothing else
-├── <feature-slug>/          # e.g. tasks-ui-v3 — the folder name IS the feature
-│   ├── T-011.md
-│   └── T-012.md
-└── <another-feature>/       # even a one-off chore/contract/epic gets its own folder
-    └── T-013.md
-```
-
-> Legacy note: task files created directly in `tasks/phase-N/` before this rule keep
-> working (own `task/<id>` branch + PR), but NEW tasks are never created outside a
-> feature folder.
-
-## Classification
-
-| Field | Values | Purpose |
-|---|---|---|
-| `phase` (+ folder) | 0–N | build order (a phase holds at most 5 features) |
-| `area` | {{areas_table}} | routes tasks to the right crew member (`./next.sh --area <area>`) |
-| `kind` | `feature` `chore` `milestone` `epic` `contract` | epics are decomposed, never implemented directly; contracts pin interfaces |
-| `complexity` | `trivial` `standard` `complex` | effort estimate set at task creation; drives `model` |
-| `model` | `haiku` `sonnet` `opus` | Claude model the crew agent runs on (see Model routing) |
-| `depends_on` | task ids | a task is claimable only when all deps are `done` |
-
-Feature membership is NOT a frontmatter field — it's the task file's folder (see Folder
-layout above and core idea 6).
-
-## Model routing
-
-Whoever creates a task (researcher, firstmate decomposing an epic, or the captain) analyses
-its complexity and sets `complexity:` + `model:` in the frontmatter. The firstmate — which
-itself runs on a high model — reads `model:` when spawning the crew subagent for a task and
-passes it as the Agent-tool model override. High model orchestrates; work is delegated to
-the cheapest model that can do it well.
-
-| `complexity` | `model` | Use for |
-|---|---|---|
-| `trivial` | `haiku` | mechanical changes, no design decisions: renames, config tweaks, doc updates, copy changes, adding a field to an existing pattern |
-| `standard` | `sonnet` | typical single-area feature/chore with clear acceptance criteria — **the default when unsure** |
-| `complex` | `opus` | architectural or cross-cutting changes, ambiguous requirements, hard debugging, epic decomposition, contract design, security-sensitive work |
-
-Rules of thumb: vague acceptance criteria or >5 files touched bumps a task up one tier;
-a missing `model:` field means `sonnet`. The captain can always override by editing the
-frontmatter before the task is claimed.
-
----
-
-## Lifecycle
-
-```
-                 claim.sh (atomic branch+worktree)      submit.sh (push + PR)
-   backlog ────────────────────────► in-progress ────────────────────► in-review
-      ▲                                    ▲                              │
-      │ unclaim.sh (abandon)               │ resume in same worktree      │ human approves & merges PR,
-      │                                    │                              │ then approve.sh (sync+cleanup)
-      └───────────────                changes-requested ◄── reject.sh ────┤
-                                                                          ▼
-                                                                        done
-```
-
-## Agent protocol (follow exactly)
-
-1. `./next.sh [--area <area>]` — see what's claimable (or resumable).
-2. `./claim.sh <task-id> <your-agent-id>` — atomic claim; creates/reuses the feature's
-   shared `.worktrees/feat-<slug>` on branch `feat/<slug>` (a legacy task sitting directly
-   in `tasks/phase-N/` still gets its own `.worktrees/<id>` on `task/<id>`). On
-   `CANNOT CLAIM`/`BLOCKED`, pick another. **Never work unclaimed.**
-   The feature's tasks all live in its shared worktree (up to 3 crew
-   may work there — stay on your own task's files). Claim each task with `claim.sh` before
-   starting it, implement in the shared worktree, and only submit (step 4) after the
-   feature's LAST task is implemented — whoever finishes last submits.
-3. `cd` into the worktree and implement **only inside the worktree**. Add code comments.
-   Commit on the work branch as you go (never on `main`, never push `main`).
-4. `./submit.sh <task-id>` — merges `main` into the work branch if it moved since claim,
-   commits leftovers, pushes, opens the PR (with `gh`), and flips status to `in-review`.
-   If the merge conflicts, it stops and prints the conflicted files instead of pushing —
-   resolve them in the worktree (judgment call: check whether the file was independently
-   duplicated by another task first; if so the two copies are usually functionally
-   identical), `git add`/`git commit`, then re-run `./submit.sh <task-id>`. Then **stop
-   and report**. For a feature, `submit.sh` refuses while any of the feature's tasks is
-   still in backlog, and otherwise flips ALL of them to in-review and opens ONE PR for
-   the complete feature.
-5. If the human requests changes (status `changes-requested`): resume in the *same* worktree,
-   fix, and `./submit.sh` again — it updates the same PR.
-
-Token tip: if `graphify-out/` exists at the repo root, query the knowledge graph (graphify
-skill) to orient yourself before reading many files — it is far cheaper than broad exploration.
-
-## Human (captain) protocol
-
-- Review the PR on GitHub (or `git diff main...task/<id>` / `main...feat/<slug>` locally).
-- **Approve path:** approve & merge the PR on GitHub, then `./approve.sh <id>` — verifies the
-  merge, fast-forwards main, flips status to `done`, removes worktree + branch, commits the
-  board state. (No remote / offline: `./approve.sh <id> --local` reviews-then-merges locally.)
-  For a feature PR, pass any one of its task ids — every in-review task of the feature
-  finalizes together.
-- **Reject path:** `./reject.sh <id> "what to fix"` — status → `changes-requested`, reason
-  appended to the task file; owner and worktree are kept (NOT sent to backlog). On a feature,
-  all in-review siblings move back together and the owner resumes in the shared worktree.
-- Stuck/abandoned claim: `./unclaim.sh <id> [--force]`.
-
-## Auto-merge (optional, captain-gated, OFF by default)
-
-To stop hand-approving trivially safe PRs, the captain can let the firstmate merge them
-automatically. It stays fully manual until you opt in.
-
-- **Enable / disable (your kill switch):** set `auto_merge.enabled` to `true`/`false` in
-  `.helm-kit.json`. While off, nothing changes.
-- **How it decides:** the reviewer gate emits a `RISK: low|medium|high` rating. When enabled,
-  the firstmate runs `./auto-approve.sh <id> low` only for an `APPROVE`/`APPROVE WITH NITS`
-  verdict rated `low`; everything else still routes to you.
-- **The hard guard (can't be talked around):** `auto-approve.sh` re-scans the diff itself and
-  **refuses** — routing to you — if it touches either deny-list, regardless of the rating:
-  - **control plane** — `tasks/**`, `.claude/**`, `CLAUDE.md`, `AGENTS.md`, `.helm-kit.json`
-    (the workflow's own scripts, agent/firstmate instructions, hooks, and manifest). So Claude
-    can never rewrite the rules — or the approve scripts, or the reviewer — via an auto-merge.
-  - **high-blast-radius** — the project globs in `auto_merge.deny_globs` (e.g. migrations, the
-    DB layer, audio capture, the LLM/provider layer, `.env`, dependency/build files).
-- **Audit trail:** every auto-merge appends a line to `tasks/auto-merge.log` (committed with
-  the board) so you can review what merged without you.
-
-## Running crew in parallel
-
-Crew definitions live in `.claude/agents/`:
+**Who does what:** the **captain** (human) sets goals and approves. The **firstmate** (main Claude
+Code session) runs the board. **Crew** agents build. The **researcher** turns ideas into features.
+The **reviewer** checks every PR and never edits.
 
 {{personas_bullets}}
-- **researcher** — researches topics, writes briefs to `docs/research/`, drafts backlog tasks.
-- **reviewer** — read-only safety/quality gate; runs automatically on every `submit.sh`.
 
-Ways to run them:
+## The flow
 
-1. **Orchestrated (recommended):** in the main {{project_name}} Claude Code session
-   (the firstmate), say e.g. *"Run the next two ready tasks in parallel."* The firstmate
-   spawns the right crew subagents in the background, each claims its own task (atomically —
-   no collision), works in its own worktree, opens its PR, and reports back. The firstmate
-   monitors and relays; you just review the PRs.
-2. **Manual:** open terminals, run `claude` in each, and tell each one which crew member to
-   act as and which area to take.
+```
+goal ──► backlog ──► in-progress ──► in-review ──► done
+          claim.sh      submit.sh        │   approve.sh or auto-approve.sh
+                            ▲            ▼
+                            └── changes-requested (reject.sh)
+```
 
-Because claims are atomic and worktrees are isolated, any number of agents can run
-concurrently; `depends_on` keeps truly dependent work sequential. Features add a second
-axis: a feature's tasks are worked in its ONE shared worktree by up to 3 crew agents (each
-on its own tasks/files — `claim.sh` refuses a 4th agent), the firstmate sequences
-within-feature dependencies, and the feature ships as ONE PR when complete. The firstmate defaults to
-at most **{{max_parallel_agents}}** crew subagents at once for this project (a cost/context
-preference set at `helm init` time — see `max_parallel_agents` in `.helm-kit.json`, or
-`helm init --max-parallel N`), queuing the rest and backfilling as agents finish. Ask the
-firstmate to raise or lower it for a session if you want more or less parallelism.
+1. **Goal.** A task file says what will be different and lists "Done when" checks. Agree these
+   before building.
+2. **Build.** `claim.sh` creates the branch and worktree. Git allows only one agent to win a claim.
+3. **Prove.** The agent uses the real app, following `.claude/skills/verify/SKILL.md`, and records
+   what it saw under "Proof". `submit.sh` copies that into the PR.
+4. **Review.** The reviewer agent runs on every submit. Findings go straight back to the same
+   agent. The captain is not needed for this.
+5. **Merge.** Low-risk work can merge itself (below). For the rest, the captain gets a short card
+   and replies `approve T-123`.
+
+## Captain: your three commands
+
+| You say in Claude Code | What happens |
+|---|---|
+| "I want …" | It becomes a feature with a goal and "Done when" list |
+| `approve T-123` | The PR is merged, main is synced, the worktree is removed, the task is done |
+| "T-123: change …" | It goes back to the same agent with your note |
+
+The approval must be the whole message. It works once, for an hour, and only for the exact commit
+that was waiting. If anything is pushed afterwards, you are asked again.
+
+## Low-risk auto-merge (off by default)
+
+Turn it on with `auto_merge.enabled` in `.helm-kit.json`. `auto-approve.sh` merges only when all of
+these hold, and checks everything except the rating itself:
+
+- the reviewer approved it and rated it `RISK: low`
+- it touches nothing protected: `tasks/`, `.claude/`, `CLAUDE.md`, `AGENTS.md`, `.helm-kit.json`,
+  or the project's `auto_merge.deny_globs`
+- it combines cleanly with the latest main
+- `.claude/skills/verify/run` passes on exactly the code being merged. No such file, no auto-merge
+- GitHub checks, if there are any, are green
+
+Each one is logged in `tasks/auto-merge.log`.
+
+## Files
+
+`tasks/phase-N/<feature>/T-XXX.md`. The folder is the feature. A phase is only a build order and
+holds up to five features. Most features need one task file. Use more only when parts can be built
+at the same time: they share the worktree and still ship as one PR.
+
+- `area` ({{areas_table}}) decides which crew agent takes it.
+- `kind: epic` is split into features, never built directly. `kind: contract` settles an interface
+  in `docs/contracts/` so two features can be built in parallel.
+- `depends_on` lists tasks that must be done first. Keep it short.
+
+## Choosing a model
+
+| `complexity` | `model` | For |
+|---|---|---|
+| `trivial` | `haiku` | mechanical changes with nothing to decide |
+| `standard` | `sonnet` | a normal feature with clear "Done when" checks. The default |
+| `complex` | `opus` | unclear requirements, changes across the project, hard bugs, security |
 
 ## Scripts
 
 | Script | Who | Purpose |
 |---|---|---|
-| `next.sh [--area X]` | agent | claimable + resumable tasks |
-| `board.sh` | anyone | full board grouped by status |
-| `claim.sh <id> <agent>` | agent | atomic claim → branch + worktree (feature tasks share `feat/<slug>`) |
-| `submit.sh <id> [--local]` | agent | commit, push, open PR, → in-review (whole feature: one PR) |
-| `approve.sh <id> [--local]` | human | after PR merge: sync main, cleanup, → done (whole feature) |
-| `auto-approve.sh <id> <risk> [--local]` | firstmate | low-risk fast path: merge + finalize, only when `auto_merge.enabled` and the diff clears the deny-lists |
-| `reject.sh <id> "reason"` | human | → changes-requested (owner keeps task; whole feature) |
-| `unclaim.sh <id> [--force]` | either | abandon a claim → backlog (whole feature) |
+| `next.sh [--area X]`, `board.sh` | anyone | what is ready, and the whole board |
+| `claim.sh <id> <agent>` | crew | take a task, get a worktree |
+| `submit.sh <id> [--local]` | crew | combine with main, push, open or update the PR |
+| `reject.sh <id> "why"` | captain, firstmate | send it back to the same agent |
+| `approve.sh <id> --merge` | firstmate, after `approve <id>` | merge the PR and finish |
+| `approve.sh <id>` | captain | finish a PR you merged on GitHub yourself |
+| `approve.sh <id> --local` | captain | merge without GitHub |
+| `auto-approve.sh <id> low` | firstmate | the low-risk path above |
+| `unclaim.sh <id> [--force]` | either | give up a claim |
 
-> **GitHub note:** with a configured `origin` remote and the GitHub CLI (`brew install gh &&
-> gh auth login`), `submit.sh` opens PRs automatically. Without them, use `--local` mode:
-> `submit.sh <id> --local` and `approve.sh <id> --local`.
+At most {{max_parallel_agents}} crew agents run at once here (`max_parallel_agents`). Upkeep runs
+through the `chores` skill or `helm chore <repo>`.
 
-> Installed by [Helm](https://github.com/payzli) — edit freely; `helm update` skips files you've changed.
+> Installed by Helm. Edit freely: `helm update` skips files you have changed.

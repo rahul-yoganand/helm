@@ -15,14 +15,16 @@ _common="$(git -C "$_here" rev-parse --path-format=absolute --git-common-dir)"
 ROOT="$(dirname "$_common")"
 TASKS_DIR="$ROOT/tasks"
 WORKTREES="$ROOT/.worktrees"
+APPROVALS="$_common/helm-approvals"   # one-time passes written by the record-approval hook
 MAIN_BRANCH="$(git -C "$ROOT" branch --show-current)"
 [ -n "$MAIN_BRANCH" ] || MAIN_BRANCH=main
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-# Read a frontmatter field: fm <file> <key>
-fm() { grep -m1 "^$2:" "$1" 2>/dev/null | sed "s/^$2:[[:space:]]*//" || true; }
+# Read a frontmatter field: fm <file> <key>. Drops the template's trailing comments, which are
+# set off by two or more spaces (so "Fix issue #3" stays whole).
+fm() { grep -m1 "^$2:" "$1" 2>/dev/null | sed -E "s/[[:space:]]{2,}#.*$//; s/^$2:[[:space:]]*//" || true; }
 
 # Portable in-place sed (works with both GNU and BSD sed).
 sed_i() { local f="$1"; shift; local t; t="$(mktemp)"; sed "$@" "$f" >"$t" && mv "$t" "$f"; }
@@ -167,6 +169,37 @@ board_commit() {
   fi
   _board_unlock
   trap - EXIT
+}
+
+# Bring a merged PR into the local MAIN_BRANCH. Board commits are local and usually not pushed,
+# so main has often diverged from origin and a fast-forward would fail; merge instead.
+sync_main() {
+  git -C "$ROOT" fetch -q origin || die "could not reach origin"
+  git -C "$ROOT" merge -q --ff-only "origin/$MAIN_BRANCH" 2>/dev/null && return 0
+  git -C "$ROOT" merge -q --no-edit "origin/$MAIN_BRANCH" >/dev/null 2>&1 && return 0
+  # The PR carries an older copy of the task files. The local board is the current one, so keep
+  # it when that is all that conflicts. Anything else needs a person.
+  local clashes
+  clashes="$(git -C "$ROOT" diff --name-only --diff-filter=U)"
+  if [ -n "$clashes" ] && ! printf '%s\n' "$clashes" | grep -qv '^tasks/' \
+     && git -C "$ROOT" checkout -q --ours -- tasks/ 2>/dev/null \
+     && git -C "$ROOT" add tasks/ && git -C "$ROOT" commit -q --no-edit; then
+    return 0
+  fi
+  git -C "$ROOT" merge --abort 2>/dev/null || true
+  die "the PR is merged on GitHub, but local $MAIN_BRANCH could not take it in. Nothing was changed locally. Fix this, then re-run: ${clashes:-uncommitted changes in the main checkout}"
+}
+
+# Approval check for merges run by Claude (Claude Code sets CLAUDECODE). A person running the
+# script in a terminal or from the dashboard is the approval and needs no pass.
+# Usage: require_approval <id> <commit>
+require_approval() {
+  [ -n "${CLAUDECODE:-}" ] || return 0
+  local pass="$APPROVALS/$1" sha at
+  [ -f "$pass" ] || die "no approval from the captain for $1. Ask them to reply exactly: approve $1"
+  read -r sha at < "$pass"
+  [ $(( $(date +%s) - at )) -le 3600 ] || { rm -f "$pass"; die "the approval for $1 is over an hour old. Ask the captain again."; }
+  [ "$sha" = "$2" ] || { rm -f "$pass"; die "$1 changed after the captain approved it. Show them the new changes and ask again."; }
 }
 
 # --- Finalize + auto-merge helpers -----------------------------------------

@@ -101,6 +101,15 @@ if [ -n "$feat" ]; then
   pr_title="feat($feat): $submitted_ids"
 fi
 
+# The agent's evidence goes in the PR, so the captain can judge without running anything.
+for sf in $submit_files; do
+  proof="$(awk '/^## Proof/{p=1;next} /^## /{p=0} p' "$sf" | sed '/<!--/,/-->/d' | sed '/^[[:space:]]*$/d')"
+  [ -n "$proof" ] && pr_body="$pr_body
+
+## Proof ($(basename "$sf" .md))
+$proof" || echo "WARNING: $(basename "$sf" .md) has no Proof section. The reviewer will ask for it."
+done
+
 review_hint="review locally:  git diff $MAIN_BRANCH...$branch"
 if [ "$local_mode" != "--local" ] && has_origin; then
   git -C "$wt" push -u origin "$branch"
@@ -138,5 +147,4 @@ board_commit "[board] $submitted_ids → in-review"
 echo "SUBMITTED $submitted_ids → in-review"
 echo "  $review_hint"
 echo "Gate: run the safety/quality reviewer before merging  →  /no-mistakes $id"
-echo "Human: approve & merge the PR, then run  $TASKS_DIR/approve.sh $id"
-echo "       or request changes with          $TASKS_DIR/reject.sh $id \"reason\""
+echo "Captain: reply  approve $id  to merge and finish, or say what to change"

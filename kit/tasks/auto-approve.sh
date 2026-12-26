@@ -10,6 +10,8 @@
 #      (control-plane files + the project's high-blast-radius globs) and refuses on any
 #      hit — no matter what the reviewer or firstmate claimed. The script, not the model,
 #      is the final authority, so Claude cannot talk its way to a protected merge.
+#   4. It takes in the latest main and runs the project's own check (.claude/skills/verify/run)
+#      itself. No check, or a failing one, means no auto-merge. An agent's word is not enough.
 # On any refusal it exits non-zero and tells the firstmate to route the task to the captain.
 set -euo pipefail
 source "$(dirname "$0")/_lib.sh"
@@ -47,13 +49,34 @@ if [ -n "$denied" ]; then
 $(printf '%s\n' "$denied" | sed 's/^/      /')"
 fi
 
+# Prove it: run the project's check on exactly what will be merged. The check itself lives in
+# .claude/, which is protected above, so the branch cannot have weakened it.
+wt="$(task_wt "$f")"
+check="$wt/.claude/skills/verify/run"
+[ -d "$wt" ] || defer "its worktree is gone"
+[ -x "$check" ] || defer "this project has no automatic check yet (.claude/skills/verify/run)"
+clean() { [ -z "$(git -C "$wt" status --porcelain)" ]; }
+clean || defer "the worktree has uncommitted changes"
+if ! git -C "$wt" merge -q --no-edit "$MAIN_BRANCH"; then
+  git -C "$wt" merge --abort 2>/dev/null || true
+  defer "it conflicts with $MAIN_BRANCH"
+fi
+head="$(git -C "$wt" rev-parse HEAD)"
+echo "Running the project's check on ${head:0:9}..."
+(cd "$wt" && perl -e 'alarm shift; exec @ARGV or die' 1800 "$check") || defer "the project's check failed"
+[ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] && clean || defer "the check changed files in the worktree"
+
 # Merge. GitHub mode merges the PR via gh; local mode merges the branch directly.
 if [ "$mode" != "--local" ] && has_origin; then
   has_gh || defer "no gh CLI available to merge the PR — approve it manually"
-  ( cd "$ROOT" && gh pr merge "$branch" --squash ) || defer "gh pr merge failed (branch protection? no open PR?) — approve manually"
-  git -C "$ROOT" fetch origin
-  git -C "$ROOT" pull --ff-only origin "$MAIN_BRANCH" \
-    || die "PR merged but could not fast-forward $MAIN_BRANCH — pull/rebase manually, then re-run finalize"
+  git -C "$wt" push -q origin "$branch" || defer "could not push $branch"
+  # A project with GitHub CI must be green too. Runs still in progress go to the captain.
+  ci="$(cd "$ROOT" && gh pr view "$branch" --json statusCheckRollup \
+    -q '[.statusCheckRollup[] | (.conclusion // .state // "PENDING")] | map(select(. != "SUCCESS" and . != "NEUTRAL" and . != "SKIPPED")) | length')" \
+    || defer "could not read GitHub checks"
+  [ "$ci" = "0" ] || defer "GitHub checks are failing or not finished"
+  ( cd "$ROOT" && gh pr merge "$branch" --squash --match-head-commit "$head" ) || defer "gh pr merge failed (branch protection? no open PR?) — approve manually"
+  sync_main
 else
   [ "$(git -C "$ROOT" branch --show-current)" = "$MAIN_BRANCH" ] || die "main checkout must be on $MAIN_BRANCH"
   git -C "$ROOT" merge --no-ff "$branch" -m "Merge $branch: $(fm "$f" title)"

@@ -1,0 +1,31 @@
+---
+name: verify
+description: Prove a {{project_name}} change works by running the real app and trying to break it, not just by running tests. Use after implementing a change, before tasks/submit.sh, and when reviewing a branch or PR.
+---
+
+# verify: {{project_name}}
+
+Tests passing is not proof. Run the real thing, look at the result, then try to break it.
+
+## Recipe
+<!-- This section belongs to the project. `helm update` never overwrites it once edited. -->
+RECIPE NOT WRITTEN YET. The first agent to use this skill writes it:
+
+1. Work out how to run the app from the README and start scripts, and actually run it.
+2. Replace this section with: the exact commands, what a good result looks like, two or three
+   ways to try to break it, and what must never be touched or called (paid APIs, personal data).
+3. Prefer one script next to this file that exits non-zero on failure.
+4. Add an executable `.claude/skills/verify/run` that runs the checks and exits non-zero on failure.
+   Low-risk auto-merge needs it.
+5. Include all of this in your PR. It touches `.claude/`, so the captain approves it.
+
+## Rules
+- Use temporary data and a spare port. Never use the owner's real data or a running instance.
+- Never call anything that costs money, publishes, sends or trades. Stop what you started.
+- Exercise the thing that changed as well as the recipe. The recipe only shows the basics work.
+- For anything visual, look at a screenshot or frame. Do not infer it from an exit code.
+- If a check fails, fix the cause and run it again. Never weaken a check to make it pass.
+
+## Report
+Give `VERIFIED`, `FAILED` or `COULD NOT VERIFY`, then what you ran, what you saw, what you tried
+in order to break it, and anything you did not check.

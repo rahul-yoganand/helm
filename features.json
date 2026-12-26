@@ -66,6 +66,39 @@
       "tasks": []
     },
     {
+      "id": "verify-skill",
+      "group": "Reviews and merging",
+      "name": "Prove it works before review",
+      "problem": "Agents called work done when only the tests passed",
+      "status": "built",
+      "surfaces": [
+        "cli"
+      ],
+      "how_to_use": "helm update <repo>, then ask Claude in that repo to run /verify; the first run writes the project's recipe",
+      "where": [
+        "kit/claude/skills/verify/SKILL.md.tmpl"
+      ],
+      "gap": "",
+      "tasks": []
+    },
+    {
+      "id": "one-step-approval",
+      "group": "Reviews and merging",
+      "name": "Approve by replying",
+      "problem": "Approving took two steps and often failed to sync main",
+      "status": "built",
+      "surfaces": [
+        "cli"
+      ],
+      "how_to_use": "In Claude Code, reply: approve T-123",
+      "where": [
+        "kit/claude/hooks/record-approval.sh",
+        "kit/tasks/approve.sh"
+      ],
+      "gap": "",
+      "tasks": []
+    },
+    {
       "id": "auto-merge",
       "group": "Reviews and merging",
       "name": "Low-risk auto-merge",
@@ -134,6 +167,23 @@
         "kit/tasks/submit.sh"
       ],
       "gap": "",
+      "tasks": []
+    },
+    {
+      "id": "chores",
+      "group": "Upkeep",
+      "name": "Unattended upkeep chores",
+      "problem": "Flaky tests, dead code and stale docs pile up",
+      "status": "partial",
+      "surfaces": [
+        "cli"
+      ],
+      "how_to_use": "helm chore <repo> docs",
+      "where": [
+        "kit/claude/skills/chores/SKILL.md.tmpl",
+        "helm"
+      ],
+      "gap": "Not scheduled yet, and not tried on a real project",
       "tasks": []
     }
   ]

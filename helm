@@ -8,6 +8,7 @@ Commands:
   helm list                                           show registered projects
   helm features [words...] [--project P] [--status S] search what is built, in every project
   helm check-features <repo>                          validate a repo's features.json
+  helm chore <repo> [chore] [--dry-run]               run one upkeep chore with Claude, unattended
 
 Stdlib-only on purpose: the kit is JSON presets + {{placeholder}} substitution +
 a JSON merge into .claude/settings.json — none of which needs a dependency, and
@@ -19,6 +20,8 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -121,10 +124,15 @@ def build_outputs(preset: dict) -> dict[str, tuple[bytes, bool]]:
         out[f".claude/agents/{role}.md"] = (
             render((KIT / f"claude/agents/{role}.md.tmpl").read_text(), m).encode(), False)
 
-    out[".claude/hooks/gate-on-submit.sh"] = (
-        (KIT / "claude/hooks/gate-on-submit.sh").read_bytes(), True)
+    for hook in ("gate-on-submit.sh", "record-approval.sh"):
+        out[f".claude/hooks/{hook}"] = ((KIT / "claude/hooks" / hook).read_bytes(), True)
     out[".claude/skills/no-mistakes/SKILL.md"] = (
         render((KIT / "claude/skills/no-mistakes/SKILL.md.tmpl").read_text(), m).encode(), False)
+    # The recipe inside is filled in per project; after that, update sees a local edit and skips it.
+    out[".claude/skills/verify/SKILL.md"] = (
+        render((KIT / "claude/skills/verify/SKILL.md.tmpl").read_text(), m).encode(), False)
+    out[".claude/skills/chores/SKILL.md"] = (
+        render((KIT / "claude/skills/chores/SKILL.md.tmpl").read_text(), m).encode(), False)
     return out
 
 
@@ -163,19 +171,23 @@ def install_features_rule(repo: Path) -> None:
 
 
 def merge_settings_hook(repo: Path) -> str:
-    """Add the gate hook to .claude/settings.json without clobbering existing config."""
+    """Add the kit's hooks to .claude/settings.json without clobbering existing config."""
     snippet = json.loads((KIT / "claude/settings-snippet.json").read_text())
-    entry = snippet["hooks"]["PostToolUse"][0]
     path = repo / ".claude" / "settings.json"
     settings = json.loads(path.read_text()) if path.exists() else {}
-    post = settings.setdefault("hooks", {}).setdefault("PostToolUse", [])
-    for e in post:
-        for h in e.get("hooks", []):
-            if "gate-on-submit.sh" in h.get("command", ""):
-                return "already present"
-    post.append(entry)
+    added = False
+    for event, entries in snippet["hooks"].items():
+        have = settings.setdefault("hooks", {}).setdefault(event, [])
+        commands = [h.get("command", "") for e in have for h in e.get("hooks", [])]
+        for entry in entries:
+            script = entry["hooks"][0]["command"].rsplit("/", 1)[-1]
+            if not any(script in c for c in commands):
+                have.append(entry)
+                added = True
+    if not added:
+        return "already present"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(settings, indent=2) + "\n")
+    path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
     return "installed"
 
 
@@ -269,6 +281,7 @@ def cmd_update(args: argparse.Namespace) -> None:
     for name in ("CLAUDE.md", "AGENTS.md"):
         upsert_marker_block(repo / name, block)
     install_features_rule(repo)
+    merge_settings_hook(repo)   # hooks added to the kit since this repo was set up
 
     manifest["kit_version"] = KIT_VERSION
     manifest["files"] = {rel: sha(c) for rel, (c, _) in outputs.items()}
@@ -386,6 +399,42 @@ def cmd_check_features(args: argparse.Namespace) -> None:
     print("features.json is valid")
 
 
+CHORES = ["flaky-tests", "dead-code", "docs", "dependencies", "lessons"]
+MAX_WAITING = 3   # unattended work stops when this many features already wait for the captain
+
+
+def cmd_chore(args: argparse.Namespace) -> None:
+    """One headless Claude run. Anything that would need a permission prompt is refused, as
+    nobody is there to answer, so it can open a PR but not approve one."""
+    repo = resolve_repo(args.repo)
+    if not (repo / ".claude/skills/chores/SKILL.md").exists():
+        die("no chores skill here: run `helm update` first")
+    waiting = {f.parent for f in (repo / "tasks").glob("phase-*/**/T-*.md")
+               if re.search(r"^status: *in-review", f.read_text(errors="replace"), re.M)}
+    if len(waiting) >= MAX_WAITING:
+        print(f"skipped: {len(waiting)} features already wait for review"); return
+    # Rotate by week, so a weekly schedule covers every chore in turn.
+    chore = args.chore or CHORES[date.today().isocalendar().week % len(CHORES)]
+    cmd = ["claude", "-p", f"/chores {chore}", "--permission-mode", "auto",
+           "--max-budget-usd", str(args.budget)]
+    if args.dry_run:
+        print(f"would run in {repo}: {' '.join(cmd)}"); return
+    if not shutil.which("claude"):
+        die("claude is not on PATH")
+    logs = Path.home() / ".helm" / "chores"
+    logs.mkdir(parents=True, exist_ok=True)
+    log = logs / f"{date.today().isoformat()}-{repo.name}-{chore}.log"
+    with log.open("w") as out:
+        try:
+            code = subprocess.run(cmd, cwd=repo, stdin=subprocess.DEVNULL, stdout=out,
+                                  stderr=subprocess.STDOUT, timeout=args.minutes * 60).returncode
+        except subprocess.TimeoutExpired:
+            die(f"{chore} stopped after {args.minutes} minutes, see {log}")
+    if code:
+        die(f"{chore} failed, see {log}")
+    print(f"{chore} finished, see {log}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="helm", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -413,6 +462,13 @@ def main() -> None:
     p_chk = sub.add_parser("check-features", help="validate a repo's features.json")
     p_chk.add_argument("repo")
     p_chk.set_defaults(fn=cmd_check_features)
+    p_chore = sub.add_parser("chore", help="run one upkeep chore with Claude, unattended")
+    p_chore.add_argument("repo")
+    p_chore.add_argument("chore", nargs="?", choices=CHORES, help="default: rotates weekly")
+    p_chore.add_argument("--budget", type=float, default=5, help="stop at this estimated USD (default 5)")
+    p_chore.add_argument("--minutes", type=int, default=60)
+    p_chore.add_argument("--dry-run", action="store_true")
+    p_chore.set_defaults(fn=cmd_chore)
     args = ap.parse_args()
     args.fn(args)
 

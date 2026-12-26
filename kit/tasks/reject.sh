@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HUMAN ONLY. Request changes on a submitted task.  Usage: ./reject.sh <task-id> "reason"
+# Request changes on a submitted task (the captain, or the firstmate passing on reviewer findings).  Usage: ./reject.sh <task-id> "reason"
 #
 # The task is NOT sent back to backlog: it keeps its owner, branch, and worktree,
 # and moves to `changes-requested`. The owning agent resumes in the same worktree,

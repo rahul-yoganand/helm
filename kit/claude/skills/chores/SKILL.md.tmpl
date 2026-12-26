@@ -1,0 +1,25 @@
+---
+name: chores
+description: Routine upkeep for {{project_name}}. Runs one chore (flaky-tests, dead-code, docs, dependencies or lessons) and opens at most one small PR. Use when asked for a chore or upkeep, or from `helm chore`.
+---
+
+# chores: {{project_name}}
+
+Do the **one** chore named in the request. If none is named, pick the one done longest ago
+according to `git log --all --grep '^chore('`.
+
+| Chore | Goal |
+|---|---|
+| `flaky-tests` | Run the tests three times. Find any that fail only sometimes, or that fail to load, and fix the root cause. Never skip, delete or loosen a test, or add retries. |
+| `dead-code` | Remove code that nothing uses. Prove each removal by searching the whole repo, including config, scripts and names built at run time. When unsure, leave it. |
+| `docs` | Follow the README and other instructions as written. Fix what is wrong or missing. Trim `CLAUDE.md` where it repeats itself or the code. |
+| `dependencies` | Find known vulnerabilities and outdated packages. Update only what fixes a vulnerability or is a patch release. List the rest in your report. |
+| `lessons` | Read review findings and `CHANGES REQUESTED` notes from the last 30 days. For a mistake that happened twice, add a check or script, or failing that one line of instructions. |
+
+## How
+1. If nothing is worth changing, say so and stop. That is a good result.
+2. Otherwise create one task, `tasks/phase-N/chore-<name>-<date>/T-XXX.md` with `kind: chore`, and
+   take it through the normal flow: claim, build, prove, submit, review.
+3. One PR, small enough to review in a minute. Fix the most valuable thing first and list the rest.
+4. No behaviour changes and no new features.
+5. Start commit messages with `chore(<name>):`.
