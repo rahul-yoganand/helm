@@ -4,7 +4,10 @@
 set -euo pipefail
 source "$(dirname "$0")/_lib.sh"
 
-for st in backlog in-progress in-review changes-requested done; do
+[ -z "$RELEASE" ] || printf "\nOpen release: %s\n" "$RELEASE"
+for st in backlog in-progress in-review changes-requested in-release done; do
+  # Only projects that use releases have this stage.
+  [ "$st" != in-release ] || [ -n "$RELEASE" ] || continue
   printf "\n=== %s ===\n" "$st"
   n=0
   for f in $(all_task_files); do
@@ -13,7 +16,7 @@ for st in backlog in-progress in-review changes-requested done; do
     id="$(basename "$f" .md)"
     mark=""
     if [ "$st" = "backlog" ]; then
-      if deps_done "$f"; then mark="[READY]"; else mark="[BLOCKED]"; fi
+      if [ -n "$HELD" ] && task_held "$f"; then mark="[LATER]"; elif deps_done "$f"; then mark="[READY]"; else mark="[BLOCKED]"; fi
     fi
     owner="$(fm "$f" owner)"
     feat="$(task_feature "$f")"

@@ -21,20 +21,22 @@ git = lambda *c, cwd=None: subprocess.run(["git", *c], cwd=cwd, check=True, capt
 opt = lambda n: a[a.index(n) + 1]
 head = lambda b: git("-C", remote, "rev-parse", b)
 if a[:2] == ["pr", "create"]:
-    st[opt("--head")] = {"state": "OPEN", "body": opt("--body")}; print("https://example.test/pr/1")
+    st[opt("--head")] = {"state": "OPEN", "body": opt("--body"), "baseRefName": opt("--base")}; print("https://example.test/pr/1")
 elif a[:2] == ["pr", "edit"]:
     st[a[2]]["body"] = opt("--body")
+    if "--base" in a: st[a[2]]["baseRefName"] = opt("--base")
 elif a[:2] == ["pr", "view"]:
     if a[2] not in st: sys.exit(1)
-    f = opt("--json")
-    print({"url": "https://example.test/pr/1", "state": st[a[2]]["state"], "statusCheckRollup": os.environ.get("FAKE_CI", "0"),
+    f, pr = opt("--json"), st[a[2]]
+    print({"url": "https://example.test/pr/1", "state": pr["state"], "baseRefName": pr["baseRefName"],
+           "state,baseRefName": pr["state"] + " " + pr["baseRefName"], "statusCheckRollup": os.environ.get("FAKE_CI", "0"),
            "headRefOid": head(a[2]) if f == "headRefOid" else ""}[f])
 elif a[:2] == ["pr", "merge"]:
     b = a[2]
     if head(b) != opt("--match-head-commit"): sys.exit("head changed")
     with tempfile.TemporaryDirectory() as t:
-        git("clone", "-q", remote, t); git("merge", "--squash", "origin/" + b, cwd=t)
-        git("commit", "-qm", "squash " + b, cwd=t); git("push", "-q", "origin", "main", cwd=t)
+        git("clone", "-q", "-b", st[b]["baseRefName"], remote, t); git("merge", "--squash", "origin/" + b, cwd=t)
+        git("commit", "-qm", "squash " + b, cwd=t); git("push", "-q", "origin", st[b]["baseRefName"], cwd=t)
     st[b]["state"] = "MERGED"
 json.dump(st, open(S, "w"))
 ''' % sys.executable
@@ -92,6 +94,8 @@ class Board:
         wt = self.repo / ".worktrees" / f"feat-{feature}"
         (wt / path).parent.mkdir(parents=True, exist_ok=True)
         (wt / path).write_text(text)
+        self.git("add", "-A", cwd=wt)
+        self.git("commit", "-qm", "work\n\nFeatures: none (test)", cwd=wt)
         r = self.script("submit.sh", tid)
         assert r.returncode == 0, r.stdout + r.stderr
         return wt
@@ -109,6 +113,18 @@ class Board:
             run.write_text(check)
             run.chmod(0o755)
         self.commit_push("auto-merge settings")
+
+    def release(self, version="v1.0.0", push=True):
+        (self.repo / "features.json").write_text(json.dumps({"project": "demo", "features": []}))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "idea index")
+        r = self.sh(sys.executable, HELM, "release", "open", self.repo, version)
+        assert r.returncode == 0, r.stdout + r.stderr
+        if push:
+            self.git("push", "-q", "origin", "main")
+
+    def on(self, ref, path):
+        return self.sh("git", "cat-file", "-e", f"{ref}:{path}").returncode == 0
 
 
 @pytest.fixture
@@ -241,3 +257,63 @@ def test_chore_runs_claude_once_and_stops_when_reviews_pile_up(board, tmp_path):
         f = board.repo / f"tasks/phase-0/f{i}/T-00{i}.md"
         f.write_text(f.read_text().replace("status: backlog", "status: in-review"))
     assert "skipped: 3" in board.sh(sys.executable, HELM, "chore", board.repo, "docs").stdout
+
+
+def test_with_a_release_open_an_approval_goes_into_it_and_not_main(board):
+    board.release()
+    board.build()
+    r = board.script("approve.sh", "T-001", "--merge", claude=True)
+    assert r.returncode != 0 and "no approval" in r.stderr
+    board.say("approve T-001")
+    r = board.script("approve.sh", "T-001", "--merge", claude=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert board.status() == "in-release" and not (board.repo / ".git/helm-approvals/T-001").exists()
+    assert board.on("refs/remotes/origin/v1.0.0", "hello.txt") and not board.on("refs/remotes/origin/main", "hello.txt")
+
+
+def test_a_pr_aimed_at_the_wrong_branch_is_not_merged(board):
+    board.auto()
+    board.release()
+    board.build()
+    st = json.loads(board.state.read_text())
+    st["feat/greet"]["baseRefName"] = "main"
+    board.state.write_text(json.dumps(st))
+    board.say("approve T-001")
+    r = board.script("approve.sh", "T-001", "--merge", claude=True)
+    assert r.returncode != 0 and "goes into 'main'" in r.stderr
+    r = board.script("auto-approve.sh", "T-001", "low", claude=True)
+    assert r.returncode == 2 and "goes into 'main'" in r.stderr
+    assert json.loads(board.state.read_text())["feat/greet"]["state"] == "OPEN" and board.status() == "in-review"
+
+
+def test_auto_merge_checks_the_work_together_with_the_release(board):
+    board.auto(check="#!/bin/sh\n[ ! -f clash.txt ]\n")
+    board.release()
+    board.add_task("T-002", "clash")
+    board.commit_push("second task")
+    board.build()
+    board.build("T-002", "clash", "clash.txt")
+    assert board.script("approve.sh", "T-002", "--merge").returncode == 0
+    r = board.script("auto-approve.sh", "T-001", "low", claude=True)
+    assert r.returncode == 2 and "check failed" in r.stderr and board.status() == "in-review"
+
+
+def test_auto_merge_goes_into_the_release(board):
+    board.auto()
+    board.release()
+    board.build()
+    r = board.script("auto-approve.sh", "T-001", "low", claude=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert board.status() == "in-release" and not board.on("refs/remotes/origin/main", "hello.txt")
+
+
+def test_local_merge_into_a_release_needs_the_captain_too(board):
+    board.git("remote", "remove", "origin")
+    board.release(push=False)
+    board.build()
+    r = board.script("approve.sh", "T-001", "--local", claude=True)
+    assert r.returncode != 0 and "no approval" in r.stderr and not board.on("refs/heads/v1.0.0", "hello.txt")
+    board.say("approve T-001")
+    r = board.script("approve.sh", "T-001", "--local", claude=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert board.on("refs/heads/v1.0.0", "hello.txt") and board.status() == "in-release"

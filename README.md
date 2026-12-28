@@ -32,6 +32,20 @@ and only for the commit you were shown. Details: `kit/tasks/README.md.tmpl`.
 `helm chore <repo> [flaky-tests|dead-code|docs|dependencies|lessons]` runs one upkeep job
 unattended and opens at most one PR. It skips when three features already wait for you.
 
+## Releases: test a version before it reaches main
+
+```bash
+helm release open <repo> v1.2.0     # features now collect on branch v1.2.0
+helm release status <repo>          # what is in it, what is left to test
+helm release publish <repo>         # owner only: merge to main, tag, notes on GitHub, open the next
+```
+
+Open a project in the dashboard to tick what you tested, put a feature in a version or in
+Later, and see what each version changed. Work joins the open version when it starts. Projects
+need kit 0.9.0 (`helm update <repo>`); ones that never open a release work as before. If a
+version branch was already in use, `helm release add <repo> T-001 ...` marks the tasks whose
+code is on it.
+
 ## Ideas: what is built, across every project
 
 Each repo keeps a `features.json`: the problem each feature solves, its status, where it

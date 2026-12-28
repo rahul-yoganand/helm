@@ -185,6 +185,26 @@
       ],
       "gap": "Not scheduled yet, and not tried on a real project",
       "tasks": []
+    },
+    {
+      "id": "releases",
+      "group": "Releases",
+      "name": "Release versions",
+      "problem": "Collect features in a version, test it myself, then publish it to main",
+      "status": "built",
+      "surfaces": [
+        "ui",
+        "cli"
+      ],
+      "how_to_use": "helm release open <project> v1.0.0; tick what you tested on the project's page in the dashboard; helm release publish <project>",
+      "where": [
+        "backend/app/core/releases.py",
+        "kit/tasks/_lib.sh",
+        "frontend/lib/features/releases/release_cards.dart",
+        "helm"
+      ],
+      "gap": "",
+      "tasks": []
     }
   ]
 }

@@ -43,3 +43,15 @@ deleting data, and changes to health, financial or personal data handling.
   the verify skill.
 - When two features only share an interface, agree it first in `docs/contracts/<name>.md`.
 - If `graphify-out/` exists, query it before exploring the code broadly.
+
+**Releases (only while `releases.json` names an open one)**
+- Features collect on the release branch (e.g. `v1.2.0`), the captain tests that version, and only
+  then does it reach main. The scripts pick the branch. An approved task is `in-release` until then.
+  The main checkout stays on main, where the board lives.
+- ON HOLD means the captain put the work in Later or another version. Leave it, and never edit
+  `releases.json` yourself.
+- Only for a fix the captain calls urgent: `claim.sh <id> <agent> --urgent` starts from main. On
+  approval it is copied into the open release too.
+- Never tick a release test or run `helm release publish`, not even when asked to "finish the
+  release": give the captain the command. They test from `features.json`, so `how_to_use` must be
+  exact enough to follow.

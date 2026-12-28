@@ -32,7 +32,7 @@ goal ──► backlog ──► in-progress ──► in-review ──► done
 | You say in Claude Code | What happens |
 |---|---|
 | "I want …" | It becomes a feature with a goal and "Done when" list |
-| `approve T-123` | The PR is merged, main is synced, the worktree is removed, the task is done |
+| `approve T-123` | The PR is merged, main is synced, the worktree is removed, the task is done (or `in-release`, below) |
 | "T-123: change …" | It goes back to the same agent with your note |
 
 The approval must be the whole message. It works once, for an hour, and only for the exact commit
@@ -46,11 +46,31 @@ these hold, and checks everything except the rating itself:
 - the reviewer approved it and rated it `RISK: low`
 - it touches nothing protected: `tasks/`, `.claude/`, `CLAUDE.md`, `AGENTS.md`, `.helm-kit.json`,
   or the project's `auto_merge.deny_globs`
-- it combines cleanly with the latest main
+- it combines cleanly with the latest main, or with the release it goes into
 - `.claude/skills/verify/run` passes on exactly the code being merged. No such file, no auto-merge
 - GitHub checks, if there are any, are green
 
 Each one is logged in `tasks/auto-merge.log`.
+
+## Releases (optional)
+
+With a release open (`helm release open <repo> v1.2.0`), finished features collect on that branch
+until the captain has tested the version. Without one, nothing here applies.
+
+```
+in-review ── approve.sh ──► in-release ── helm release publish ──► done
+             (merged into the release)     (captain only: merged to main, tagged)
+```
+
+- `releases.json` on main holds the open version, the captain's choices (this version, the next, or
+  Later) and what each version changed. Only Helm writes it. The board stays on main.
+- A task's `release:` field, set by `claim.sh`, says where it goes. Without it: main.
+- **Urgent fix:** `claim.sh <id> <agent> --urgent` starts from main, and `approve.sh` then copies main
+  into the release. If that reports a conflict, resolve it and run `sync-release.sh`.
+- **Testing:** the captain ticks each new or changed feature in the Helm dashboard. If its code
+  changes afterwards, the tick no longer counts.
+- **Publishing** refuses while anything is unticked, waiting for review, or on main but not in the
+  release. Unfinished work moves to the next version.
 
 ## Files
 
@@ -61,7 +81,7 @@ at the same time: they share the worktree and still ship as one PR.
 - `area` ({{areas_table}}) decides which crew agent takes it.
 - `kind: epic` is split into features, never built directly. `kind: contract` settles an interface
   in `docs/contracts/` so two features can be built in parallel.
-- `depends_on` lists tasks that must be done first. Keep it short.
+- `depends_on` lists tasks that must be done first, or `in-release` for the same release. Keep it short.
 
 ## Choosing a model
 
@@ -76,13 +96,15 @@ at the same time: they share the worktree and still ship as one PR.
 | Script | Who | Purpose |
 |---|---|---|
 | `next.sh [--area X]`, `board.sh` | anyone | what is ready, and the whole board |
-| `claim.sh <id> <agent>` | crew | take a task, get a worktree |
-| `submit.sh <id> [--local]` | crew | combine with main, push, open or update the PR |
+| `next-id.sh` | anyone | next free task id, checked across all branches |
+| `claim.sh <id> <agent> [--urgent]` | crew | take a task, get a worktree. `--urgent` starts from main while a release is open |
+| `submit.sh <id> [--local]` | crew | combine with main or the release, push, open or update the PR |
 | `reject.sh <id> "why"` | captain, firstmate | send it back to the same agent |
 | `approve.sh <id> --merge` | firstmate, after `approve <id>` | merge the PR and finish |
 | `approve.sh <id>` | captain | finish a PR you merged on GitHub yourself |
 | `approve.sh <id> --local` | captain | merge without GitHub |
 | `auto-approve.sh <id> low` | firstmate | the low-risk path above |
+| `sync-release.sh` | either | copy what is new on main into the open release |
 | `unclaim.sh <id> [--force]` | either | give up a claim |
 
 At most {{max_parallel_agents}} crew agents run at once here (`max_parallel_agents`). Upkeep runs

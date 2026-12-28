@@ -22,12 +22,133 @@ MAIN_BRANCH="$(git -C "$ROOT" branch --show-current)"
 die() { echo "ERROR: $*" >&2; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# --- Releases ----------------------------------------------------------------
+# releases.json (repo root, on main, written by `helm release` and the dashboard) names the
+# open release. Features then branch from the release branch and their PRs go back into it;
+# the board itself stays on main. No such file, or no open release: everything uses main.
+RELEASE="" HELD=""
+if [ -f "$ROOT/releases.json" ]; then
+  _rel="$(python3 - "$ROOT" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+doc = json.loads((root / "releases.json").read_text())
+cur = doc.get("current") or ""
+print(cur)
+print(doc["main"])
+# Work the owner put in another release, or in Later: by feature id and by its task ids.
+held = {k for k, v in doc.get("plan", {}).items() if cur and v != cur}
+try:
+    entries = json.loads((root / "features.json").read_text())["features"]
+except (OSError, ValueError, KeyError):
+    entries = []
+print(" ".join(sorted(held | {t for e in entries if e["id"] in held for t in e.get("tasks", [])})))
+PY
+)" || die "cannot read releases.json (python3 is needed)"
+  RELEASE="$(printf '%s\n' "$_rel" | sed -n 1p)"
+  _main="$(printf '%s\n' "$_rel" | sed -n 2p)"
+  HELD="$(printf '%s\n' "$_rel" | sed -n 3p)"
+  if [ -n "$RELEASE" ] && [ "$MAIN_BRANCH" != "$_main" ]; then
+    die "the main checkout is on '$MAIN_BRANCH' but the board lives on '$_main'. Run: git -C $ROOT switch $_main   (test the release in its own worktree: helm release status $ROOT)"
+  fi
+fi
+
+# Branch a claimed task goes back into: its release (release: frontmatter, set by claim.sh),
+# or main. Work claimed before the release was opened has no such field and stays on main.
+task_base() { local r; r="$(fm "$1" release)"; case "$r" in ""|main) echo "$MAIN_BRANCH" ;; *) echo "$r" ;; esac; }
+
+# Ref to compare and merge with. The release branch is only ever moved by merged PRs, so
+# origin has the truth; refs are spelled out because a release's tag has the same name.
+base_ref() {
+  if [ "$1" = "$MAIN_BRANCH" ]; then echo "$1"
+  elif has_origin; then echo "refs/remotes/origin/$1"
+  else echo "refs/heads/$1"; fi
+}
+
+# Refresh the release branch from origin (no-op for main and without a remote).
+fetch_base() {
+  [ "$1" != "$MAIN_BRANCH" ] && has_origin || return 0
+  git -C "$ROOT" fetch -q origin "+refs/heads/$1:refs/remotes/origin/$1" \
+    || die "cannot fetch release branch $1 from origin"
+}
+
+# True when the owner put this task's feature in another release or in Later.
+task_held() {
+  local k
+  for k in $HELD; do
+    [ "$k" = "$(basename "$1" .md)" ] || [ "$k" = "$(task_feature "$1")" ] || continue
+    return 0
+  done
+  return 1
+}
+
+# Worktree that has branch <b> checked out, or "".
+worktree_of() {
+  git -C "$ROOT" worktree list --porcelain \
+    | awk -v b="branch refs/heads/$1" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}'
+}
+
+# Bring the owner's release worktree up to the release branch. Never forces anything.
+refresh_release_worktree() {
+  local wt; wt="$(worktree_of "$1")"
+  [ -n "$wt" ] && has_origin || return 0
+  git -C "$wt" merge -q --ff-only "$(base_ref "$1")" \
+    || echo "NOTE: $wt was not updated (it has local changes). Update it before testing $1." >&2
+}
+
+# Merge <ref> into release <r> without touching any checkout: the merge is made in a
+# temporary worktree. Usage: merge_into_release <r> <ref> <message>
+merge_into_release() {
+  local r="$1" ref="$2" msg="$3" base tmp sha wt
+  fetch_base "$r"; base="$(base_ref "$r")"
+  git -C "$ROOT" merge-base --is-ancestor "$ref" "$base" && return 0
+  tmp="$(mktemp -d)/merge"
+  git -C "$ROOT" worktree add -q --detach "$tmp" "$base" || return 1
+  if ! git -C "$tmp" merge -q --no-ff -m "$msg" "$ref" >/dev/null; then
+    echo "MERGE CONFLICT merging $ref into $r:" >&2
+    git -C "$tmp" diff --name-only --diff-filter=U | sed 's/^/  /' >&2
+    git -C "$ROOT" worktree remove --force "$tmp"
+    echo "Merge $ref into $r by hand (on a branch with a PR into $r), then re-run." >&2
+    return 1
+  fi
+  sha="$(git -C "$tmp" rev-parse HEAD)"
+  git -C "$ROOT" worktree remove --force "$tmp"
+  if has_origin; then
+    git -C "$ROOT" push -q origin "$sha:refs/heads/$r" || return 1  # refused if it moved meanwhile
+    fetch_base "$r"; refresh_release_worktree "$r"
+  else
+    wt="$(worktree_of "$r")"
+    if [ -n "$wt" ]; then git -C "$wt" merge -q --ff-only "$sha" || return 1
+    else git -C "$ROOT" branch -q -f "$r" "$sha"; fi
+  fi
+}
+
+# Copy what is on main (an urgent fix) into the open release, so the release is tested with
+# it and publishing cannot undo it.
+sync_release() {
+  [ -n "$RELEASE" ] || return 0
+  local src="$MAIN_BRANCH"
+  if has_origin; then
+    git -C "$ROOT" fetch -q origin "+refs/heads/$MAIN_BRANCH:refs/remotes/origin/$MAIN_BRANCH" || return 1
+    src="refs/remotes/origin/$MAIN_BRANCH"
+  fi
+  # Subshell: callers report a failure here and carry on, so a die must not end them.
+  ( merge_into_release "$RELEASE" "$src" "Merge $MAIN_BRANCH into $RELEASE" )
+}
+
 # Read a frontmatter field: fm <file> <key>. Drops the template's trailing comments, which are
 # set off by two or more spaces (so "Fix issue #3" stays whole).
 fm() { grep -m1 "^$2:" "$1" 2>/dev/null | sed -E "s/[[:space:]]{2,}#.*$//; s/^$2:[[:space:]]*//" || true; }
 
 # Portable in-place sed (works with both GNU and BSD sed).
 sed_i() { local f="$1"; shift; local t; t="$(mktemp)"; sed "$@" "$f" >"$t" && mv "$t" "$f"; }
+
+# Set the release: field, adding it under status: in task files that don't have one.
+set_release() {
+  sed_i "$1" -e '/^release:/d'
+  local t; t="$(mktemp)"
+  awk -v r="$2" '{print} /^status:/ && !d {if (r != "") print "release: " r; d=1}' "$1" >"$t" && mv "$t" "$1"
+}
 
 # Locate a task file by id, searching each phase dir recursively (a task lives
 # in phase-N/<feature-slug>/; directly in phase-N/ is legacy-standalone only —
@@ -91,7 +212,7 @@ feature_files() {
 feature_owners() {
   local dir="$1" sf
   for sf in $(feature_files "$dir"); do
-    case "$(fm "$sf" status)" in backlog|done) continue ;; esac
+    case "$(fm "$sf" status)" in backlog|in-release|done) continue ;; esac
     fm "$sf" owner
   done | sort -u | grep -v '^$' || true
 }
@@ -110,14 +231,19 @@ feature_ids_in() {
 # firstmate's sequencing, so an in-progress same-feature dep does not block
 # claiming the next task (it must at least be claimed, i.e. not backlog —
 # the firstmate spawns dependent tasks only after their deps are implemented).
+# A dep that is merged into release R also counts, for work going into R.
+# Usage: deps_done <file> [release the work goes into; default: the open one]
 deps_done() {
-  local deps d df myfeat
+  local deps d df myfeat rel="${2-$RELEASE}"
   myfeat="$(task_feature "$1")"
   deps=$(fm "$1" depends_on | tr -d '[]' | tr ',' ' ')
   for d in $deps; do
     d=$(echo "$d" | xargs); [ -z "$d" ] && continue
     df=$(find_task "$d"); [ -n "$df" ] || return 1
-    [ "$(fm "$df" status)" = "done" ] && continue
+    case "$(fm "$df" status)" in
+      done) continue ;;
+      in-release) [ "$(fm "$df" release)" = "$rel" ] && continue; return 1 ;;
+    esac
     if [ -n "$myfeat" ] && [ "$(task_feature "$df")" = "$myfeat" ] \
        && [ "$(fm "$df" status)" != "backlog" ]; then
       continue
@@ -205,13 +331,15 @@ require_approval() {
 # --- Finalize + auto-merge helpers -----------------------------------------
 # Shared by approve.sh (captain) and auto-approve.sh (firstmate, low-risk only).
 
-# Mark a task done, tear down its worktree + branch, and snapshot the board.
-# Assumes the branch has already been merged into MAIN_BRANCH by the caller.
+# Mark a task finished, tear down its worktree + branch, and snapshot the board: `done` when
+# it went into main, `in-release` when it went into a release that is not published yet.
+# Assumes the branch has already been merged into the task's base by the caller.
 # Feature-aware: for a feature task, EVERY in-review sibling shipped in the same
 # PR, so all of them flip to done together and the shared worktree goes with them.
 # Usage: finalize_done <id> <task-file> <branch> <board-message>
 finalize_done() {
-  local id="$1" f="$2" branch="$3" msg="$4" wt sf featdir
+  local id="$1" f="$2" branch="$3" msg="$4" wt sf featdir st=done
+  [ "$(task_base "$f")" = "$MAIN_BRANCH" ] || st=in-release
   wt="$(task_wt "$f")"
   featdir="$(task_feature_dir "$f")"
   local files="$f"
@@ -223,7 +351,7 @@ finalize_done() {
   fi
   for sf in $files; do
     sed_i "$sf" \
-      -e "s/^status:.*/status: done/" \
+      -e "s/^status:.*/status: $st/" \
       -e "s/^approved_at:.*/approved_at: $(now)/"
   done
   # Force-delete is safe: the work is merged. Cleanup failures never fail the finalize.
@@ -275,14 +403,14 @@ _glob_match() {
   return 1
 }
 
-# Print any files in the diff (merge-base(MAIN,branch)..branch) that fall in a
+# Print any files in the diff (merge-base(base,branch)..branch) that fall in a
 # NEVER-auto-merge deny-list. Empty output => the diff is clear to auto-merge.
 # Two lists: the universal CONTROL PLANE (hardcoded here so it cannot be softened
 # per-project) and the project's high-blast-radius globs from .helm-kit.json's
-# auto_merge.deny_globs. Usage: denied_paths <branch>
+# auto_merge.deny_globs. Usage: denied_paths <branch> [base ref]
 denied_paths() {
-  local branch="$1" base files f g
-  base="$(git -C "$ROOT" merge-base "$MAIN_BRANCH" "$branch" 2>/dev/null || echo "$MAIN_BRANCH")"
+  local branch="$1" into="${2:-$MAIN_BRANCH}" base files f g
+  base="$(git -C "$ROOT" merge-base "$into" "$branch" 2>/dev/null || echo "$into")"
   files="$(git -C "$ROOT" diff --name-only "$base".."$branch" 2>/dev/null || true)"
   [ -n "$files" ] || return 0
   # Control plane: the workflow's own machinery. Editing any of it — the scripts,
@@ -292,7 +420,8 @@ denied_paths() {
 .claude/
 CLAUDE.md
 AGENTS.md
-.helm-kit.json"
+.helm-kit.json
+releases.json"
   local project; project="$(helm_kit_get auto_merge deny_globs)"
   while IFS= read -r f; do
     [ -n "$f" ] || continue

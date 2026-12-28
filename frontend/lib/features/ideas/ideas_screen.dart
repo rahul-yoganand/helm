@@ -13,16 +13,19 @@ import 'ideas_repository.dart';
 import 'ideas_state.dart';
 import 'overview.dart';
 import 'project_overview.dart';
+import '../releases/release_cubit.dart';
+import '../releases/release_repository.dart';
 
 const _stages = {'built': 'Ready', 'unfinished': 'Unfinished', 'planned': 'Planned'};
 
 /// Helm's home: an overview of the projects. Picking one, or searching, lists its ideas:
 /// "did I already solve this, where is it, and how do I use it?"
 class IdeasScreen extends StatefulWidget {
-  const IdeasScreen({super.key, this.initialProject, this.repository});
+  const IdeasScreen({super.key, this.initialProject, this.repository, this.releases});
 
   final String? initialProject;
   final IdeasRepository? repository; // injected in tests
+  final ReleaseRepository? releases; // injected in tests
 
   @override
   State<IdeasScreen> createState() => _IdeasScreenState();
@@ -30,6 +33,7 @@ class IdeasScreen extends StatefulWidget {
 
 class _IdeasScreenState extends State<IdeasScreen> {
   late final IdeasBloc _bloc;
+  late final ReleaseCubit _release;
   late final AppLifecycleListener _lifecycle;
   final _search = TextEditingController();
 
@@ -40,8 +44,10 @@ class _IdeasScreenState extends State<IdeasScreen> {
       widget.repository ?? IdeasRepository(context.read<ApiClient>()),
       initialFilter: IdeasFilter(project: widget.initialProject),
     )..add(const IdeasRequested());
+    _release = ReleaseCubit(widget.releases ?? ReleaseRepository(context.read<ApiClient>()))
+      ..show(widget.initialProject);
     // Agents edit features.json while Helm is in the background.
-    _lifecycle = AppLifecycleListener(onResume: () => _bloc.add(const IdeasRequested()));
+    _lifecycle = AppLifecycleListener(onResume: _refresh);
   }
 
   @override
@@ -49,6 +55,7 @@ class _IdeasScreenState extends State<IdeasScreen> {
     _lifecycle.dispose();
     _search.dispose();
     _bloc.close();
+    _release.close();
     super.dispose();
   }
 
@@ -59,7 +66,13 @@ class _IdeasScreenState extends State<IdeasScreen> {
     if (old.initialProject != widget.initialProject) _show(widget.initialProject);
   }
 
+  void _refresh() {
+    _bloc.add(const IdeasRequested());
+    _release.show(widget.initialProject);
+  }
+
   void _show(String? project) {
+    _release.show(project);
     _search.clear();
     _bloc.add(IdeasFilterChanged(IdeasFilter(project: project)));
   }
@@ -68,10 +81,14 @@ class _IdeasScreenState extends State<IdeasScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider.value(
-      value: _bloc,
+    return MultiBlocProvider(
+      providers: [BlocProvider.value(value: _bloc), BlocProvider.value(value: _release)],
       child: Scaffold(
-        body: BlocConsumer<IdeasBloc, IdeasState>(
+        body: BlocListener<ReleaseCubit, ReleaseState>(
+          listenWhen: (_, s) => s.error != null,
+          listener: (context, state) => ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(state.error!))),
+          child: BlocConsumer<IdeasBloc, IdeasState>(
           listenWhen: (_, s) => s is IdeasLoaded && s.actionError != null,
           listener: (context, state) => ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text((state as IdeasLoaded).actionError!))),
@@ -94,9 +111,10 @@ class _IdeasScreenState extends State<IdeasScreen> {
                 state: state,
                 search: _search,
                 onBack: _toOverview,
-                onRefresh: () => _bloc.add(const IdeasRequested()),
+                onRefresh: _refresh,
               ),
           },
+        ),
         ),
       ),
     );

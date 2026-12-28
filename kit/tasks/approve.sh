@@ -24,6 +24,8 @@ featdir="$(task_feature_dir "$f")"
 branch="$(task_branch "$f")"
 git -C "$ROOT" rev-parse --verify -q "$branch" >/dev/null || die "branch $branch not found"
 
+base="$(task_base "$f")"
+
 # Approving any task of a feature approves the feature's single PR — every
 # in-review sibling flips to done together (they shipped in the same diff).
 done_ids="$id"
@@ -36,6 +38,8 @@ if [ "$mode" != "--local" ] && has_origin; then
     has_gh || die "--merge needs the gh CLI"
     state="$(cd "$ROOT" && gh pr view "$branch" --json state -q .state 2>/dev/null || true)"
     if [ "$state" = "OPEN" ]; then
+      pr_base="$(cd "$ROOT" && gh pr view "$branch" --json baseRefName -q .baseRefName)"
+      [ "$pr_base" = "$base" ] || die "the PR for $id goes into '$pr_base', not $base. Run submit.sh again to correct it."
       head="$(cd "$ROOT" && gh pr view "$branch" --json headRefOid -q .headRefOid)"
       require_approval "$id" "$head"
       # --match-head-commit: GitHub refuses if anything was pushed after the approval.
@@ -47,15 +51,23 @@ if [ "$mode" != "--local" ] && has_origin; then
   fi
   git -C "$ROOT" fetch origin
   merged=no
-  # Prefer the PR state (robust to squash/rebase merges), fall back to ancestry.
+  # Prefer the PR state (robust to squash/rebase merges), fall back to ancestry. The PR must
+  # have been merged into THIS task's branch: merged somewhere else is not delivered.
   if has_gh; then
-    [ "$(gh pr view "$branch" --json state -q .state 2>/dev/null || true)" = "MERGED" ] && merged=yes
+    case "$(gh pr view "$branch" --json state,baseRefName -q '.state + " " + .baseRefName' 2>/dev/null || true)" in
+      "MERGED $base") merged=yes ;;
+      "MERGED "*) die "the PR for $id was merged into another branch, not $base" ;;
+    esac
   fi
-  if [ "$merged" = no ] && git -C "$ROOT" merge-base --is-ancestor "$branch" "origin/$MAIN_BRANCH" 2>/dev/null; then
+  if [ "$merged" = no ] && git -C "$ROOT" merge-base --is-ancestor "$branch" "refs/remotes/origin/$base" 2>/dev/null; then
     merged=yes
   fi
-  [ "$merged" = yes ] || die "PR for $id is NOT merged on origin/$MAIN_BRANCH yet — approve & merge it on GitHub first"
-  sync_main
+  [ "$merged" = yes ] || die "PR for $id is NOT merged on origin/$base yet — approve & merge it on GitHub first"
+  if [ "$base" = "$MAIN_BRANCH" ]; then sync_main; else fetch_base "$base"; refresh_release_worktree "$base"; fi
+elif [ "$base" != "$MAIN_BRANCH" ]; then
+  ! has_origin || die "--local does not work for release $base when there is a remote — merge the PR on GitHub"
+  require_approval "$id" "$(git -C "$ROOT" rev-parse "$branch")"
+  merge_into_release "$base" "$branch" "Merge $branch: $(fm "$f" title)" || die "not merged into $base"
 else
   # Local approval gate: the human running this command is the approval.
   [ "$(git -C "$ROOT" branch --show-current)" = "$MAIN_BRANCH" ] || die "main checkout must be on $MAIN_BRANCH"
@@ -65,6 +77,13 @@ fi
 
 # Flip status → done, tear down the worktree/branch, snapshot the board.
 rm -f "$APPROVALS/$id"
+if [ "$base" != "$MAIN_BRANCH" ]; then
+  finalize_done "$id" "$f" "$branch" "[board] $done_ids approved → in-release ($base)"
+  echo "APPROVED $done_ids → in release $base. It reaches $MAIN_BRANCH when you publish the release."
+  echo "Work for $base that depends on it is now unblocked (./next.sh)."
+  exit 0
+fi
 finalize_done "$id" "$f" "$branch" "[board] $done_ids approved → done"
+sync_release || echo "WARNING: $MAIN_BRANCH has this, release $RELEASE does not yet. Fix the problem above, then run $TASKS_DIR/sync-release.sh" >&2
 
 echo "APPROVED $done_ids → done. Dependent tasks are now unblocked (./next.sh)."

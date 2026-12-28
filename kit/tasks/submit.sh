@@ -23,6 +23,13 @@ case "$st" in
   *) die "cannot submit from status '$st'" ;;
 esac
 
+base="$(task_base "$f")"; base_ref="$(base_ref "$base")"
+if [ "$base" != "$MAIN_BRANCH" ]; then
+  [ "$base" = "$RELEASE" ] || die "$id belongs to $base, which is not the open release (${RELEASE:-none})"
+  ! task_held "$f" || die "ON HOLD: the captain moved this out of $RELEASE. Keep the work in $wt; only the captain moves it back, in Helm."
+  fetch_base "$base"
+fi
+
 title="$(fm "$f" title)"
 
 # A feature ships as ONE complete PR: every task of the feature must be
@@ -47,19 +54,19 @@ if [ -n "$(git -C "$wt" status --porcelain)" ]; then
 fi
 
 # Refuse an empty submission.
-commits="$(git -C "$wt" log --oneline "$MAIN_BRANCH..$branch")"
+commits="$(git -C "$wt" log --oneline "$base_ref..$branch")"
 [ -n "$commits" ] || die "no commits on $branch — nothing to submit"
 echo "Commits on $branch:"; echo "$commits" | sed 's/^/  /'
 
-# If main moved since the claim, merge it into the task branch now so the PR
-# lands conflict-free. On a conflict, stop here: the calling agent resolves
+# If the base (main, or the release) moved since the claim, merge it into the task branch
+# now so the PR lands conflict-free. On a conflict, stop here: the calling agent resolves
 # it in the worktree (using judgment — matching model, matching field types,
 # etc. — not a script), commits, and re-runs this script.
-if [ "$(git -C "$ROOT" rev-parse "$MAIN_BRANCH")" != "$(git -C "$wt" merge-base "$MAIN_BRANCH" "$branch")" ]; then
-  echo "$MAIN_BRANCH has moved since this work was claimed — merging it into $branch..."
-  if ! git -C "$wt" merge "$MAIN_BRANCH" --no-edit -q; then
+if [ "$(git -C "$ROOT" rev-parse "$base_ref")" != "$(git -C "$wt" merge-base "$base_ref" "$branch")" ]; then
+  echo "$base has moved since this work was claimed — merging it into $branch..."
+  if ! git -C "$wt" merge "$base_ref" --no-edit -q; then
     echo
-    echo "MERGE CONFLICT merging $MAIN_BRANCH into $branch:"
+    echo "MERGE CONFLICT merging $base into $branch:"
     git -C "$wt" diff --name-only --diff-filter=U | sed 's/^/  /'
     echo
     echo "Resolve the conflicts in $wt (remove markers, pick/blend the right content —"
@@ -74,11 +81,11 @@ if [ "$(git -C "$ROOT" rev-parse "$MAIN_BRANCH")" != "$(git -C "$wt" merge-base 
   echo "merged cleanly."
 fi
 
-# Idea index: shipped work must be findable later. Once main has a features.json, a
+# Idea index: shipped work must be findable later. Once the base has a features.json, a
 # branch has to update it, or say why not with a "Features: none (<why>)" commit line.
-if git -C "$ROOT" cat-file -e "$MAIN_BRANCH:features.json" 2>/dev/null; then
-  if git -C "$wt" diff --quiet "$MAIN_BRANCH...$branch" -- features.json \
-     && ! git -C "$wt" log --format=%B "$MAIN_BRANCH..$branch" | grep '^Features: none' >/dev/null; then
+if git -C "$ROOT" cat-file -e "$base_ref:features.json" 2>/dev/null; then
+  if git -C "$wt" diff --quiet "$base_ref...$branch" -- features.json \
+     && ! git -C "$wt" log --format=%B "$base_ref..$branch" | grep '^Features: none' >/dev/null; then
     die "features.json not updated. Update this feature's entry in $wt/features.json and commit it. If nothing the owner can use changed, commit with a line 'Features: none (<why>)'. Then re-run."
   fi
   python3 -m json.tool "$wt/features.json" >/dev/null || die "features.json is not valid JSON"
@@ -110,7 +117,7 @@ for sf in $submit_files; do
 $proof" || echo "WARNING: $(basename "$sf" .md) has no Proof section. The reviewer will ask for it."
 done
 
-review_hint="review locally:  git diff $MAIN_BRANCH...$branch"
+review_hint="review locally:  git diff $base_ref...$branch"
 if [ "$local_mode" != "--local" ] && has_origin; then
   git -C "$wt" push -u origin "$branch"
   if has_gh; then
@@ -120,11 +127,13 @@ if [ "$local_mode" != "--local" ] && has_origin; then
     # one — `gh pr create` errors when a PR already exists for the branch.
     existing_pr="$( (cd "$wt" && gh pr view "$branch" --json url -q .url) 2>/dev/null || true)"
     if [ -n "$existing_pr" ]; then
-      (cd "$wt" && gh pr edit "$branch" --title "$pr_title" --body "$pr_body") >/dev/null
+      # A release task may have been opened against another branch: an earlier release, or main.
+      retarget=(); [ "$base" = "$MAIN_BRANCH" ] || retarget=(--base "$base")
+      (cd "$wt" && gh pr edit "$branch" ${retarget[@]+"${retarget[@]}"} --title "$pr_title" --body "$pr_body") >/dev/null
       pr_url="$existing_pr"
       review_hint="PR updated: $pr_url"
     else
-      pr_url="$( (cd "$wt" && gh pr create --base "$MAIN_BRANCH" --head "$branch" \
+      pr_url="$( (cd "$wt" && gh pr create --base "$base" --head "$branch" \
         --title "$pr_title" \
         --body "$pr_body") )"
       review_hint="PR opened: $pr_url"
@@ -146,5 +155,6 @@ board_commit "[board] $submitted_ids → in-review"
 
 echo "SUBMITTED $submitted_ids → in-review"
 echo "  $review_hint"
+[ "$base" = "$MAIN_BRANCH" ] || echo "  goes into release $base (reviewers: compare with $base_ref, not $MAIN_BRANCH)"
 echo "Gate: run the safety/quality reviewer before merging  →  /no-mistakes $id"
 echo "Captain: reply  approve $id  to merge and finish, or say what to change"

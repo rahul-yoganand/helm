@@ -10,7 +10,7 @@ is built, where it lives and how to use it. Helm shows all projects' files in on
 - **When the owner wants to keep an idea for later,** add it with status `planned`.
 - **When your work changes what the owner can use,** update its entry in the same branch:
   `status`, `surfaces`, `how_to_use`, `where` and `gap`. Check the code, not the task board.
-  - `built`: usable once this branch is merged.
+  - `built`: usable once this branch is merged (into main, or into the open release).
   - `partial`: something is missing. Say what in `gap`. A feature with a command or API but
     no screen in a project that has an app is `partial`.
   - `unmerged`: exists only on a branch that is staying unmerged.

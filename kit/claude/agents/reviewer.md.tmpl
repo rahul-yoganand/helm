@@ -28,7 +28,9 @@ Each stage can produce findings; a Priority-1 hit at any stage means the gate is
 ### 0. Scope the diff
 Figure out exactly what you are reviewing. Prefer, in order: an explicit PR number/branch given
 to you (`gh pr diff <n>`), a worktree under `.worktrees/<id>`, or the current branch vs `main`
-(`git merge-base main HEAD`, then `git diff <base>...HEAD`). **State the exact range you
+(`git merge-base main HEAD`, then `git diff <base>...HEAD`). If the task file has a
+`release:` other than `main`, compare with that release branch (`origin/<release>`) instead
+of `main`, or you review the whole release. **State the exact range you
 reviewed.** Read the task file `tasks/phase-*/<id>.md` for the intended scope, and read every
 changed file in full — not just the hunks — so you judge changes in context. If the task
 depends on a `contract` task, read `docs/contracts/` and check the change honors it.
