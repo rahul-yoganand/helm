@@ -8,7 +8,7 @@
 PRODUCT_NAME = helm
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = dev.payzli.helm
+PRODUCT_BUNDLE_IDENTIFIER = io.github.rahul-yoganand.helm
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 dev.payzli. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Rahul Yoganand. All rights reserved.
